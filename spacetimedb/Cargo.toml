@@ -1,0 +1,17 @@
+[package]
+name = "event-manager"
+version = "0.1.0"
+edition = "2024"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+spacetimedb = { version = "2.18.*" }
+log = "0.4"
+serde_json = "1"
+
+[dev-dependencies]
+spacetimedb = { version = "2.18.*", features = ["test-utils"] }
