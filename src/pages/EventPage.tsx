@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Claimant } from '../module_bindings/types';
 import { useMe } from '../lib/me';
 import { useSubscription, useTableRows } from '../lib/live';
-import { isArchived, errMsg } from '../lib/format';
+import { isArchived, errMsg, isAccountRequired } from '../lib/format';
 import { Link } from '../lib/router';
 import { InfoTab } from './event/InfoTab';
 import { MenuTab } from './event/MenuTab';
@@ -54,6 +54,12 @@ export function EventPage({ code }: { code: string }) {
     const phone = me.phone;
     me.conn.reducers.enterEvent({ code: event.code, phone }).catch(ex => {
       const msg = errMsg(ex);
+      if (isAccountRequired(ex)) {
+        me.setPhone(null);
+        if (!me.isLoggedIn) me.signIn();
+        else setGate({ step: 'phone', error: msg });
+        return;
+      }
       if (/isn't on the guest list/.test(msg)) {
         setGate(event.joinMode.tag === 'Open' ? { step: 'join', phone } : { step: 'not-invited', phone });
       } else {

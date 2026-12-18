@@ -523,10 +523,31 @@ fn require_owner(ctx: &ReducerContext, event_id: u64) -> Result<Event, String> {
 
 // ─── People, links and contacts ─────────────────────────────────────────────
 
-/// The caller acts as this person: they entered its phone number, or claimed it on their account.
+/// Error text the client recognizes to send the user to log in.
+const ACCOUNT_REQUIRED: &str = "This number belongs to an account. Log in to continue.";
+
+fn claimed_by_caller(ctx: &ReducerContext, person_id: u64) -> bool {
+    ctx.db.phone_claim().identity().find(ctx.sender()).is_some_and(|c| c.person_id == person_id)
+}
+
+fn is_claimed(ctx: &ReducerContext, person_id: u64) -> bool {
+    ctx.db.phone_claim().person_id().filter(person_id).next().is_some()
+}
+
+/// A number claimed by an account can only be used by that account (signed in).
+fn ensure_may_act_as(ctx: &ReducerContext, person_id: u64) -> Result<(), String> {
+    if is_claimed(ctx, person_id) && !claimed_by_caller(ctx, person_id) {
+        return Err(ACCOUNT_REQUIRED.into());
+    }
+    Ok(())
+}
+
+/// The caller acts as this person: they claimed it on their account, or entered its phone
+/// number (only while no account has claimed it).
 fn is_linked_to_person(ctx: &ReducerContext, person_id: u64) -> bool {
-    ctx.db.person_link().identity().filter(ctx.sender()).any(|l| l.person_id == person_id)
-        || ctx.db.phone_claim().identity().find(ctx.sender()).is_some_and(|c| c.person_id == person_id)
+    claimed_by_caller(ctx, person_id)
+        || (!is_claimed(ctx, person_id)
+            && ctx.db.person_link().identity().filter(ctx.sender()).any(|l| l.person_id == person_id))
 }
 
 fn link_identity(ctx: &ReducerContext, person_id: u64) {
@@ -948,6 +969,7 @@ pub fn enter_event(ctx: &ReducerContext, code: String, phone: String) -> Result<
     };
     let person = ctx.db.person().phone().find(phone).ok_or(not_listed)?;
     find_guest(ctx, event.id, person.id).ok_or(not_listed)?;
+    ensure_may_act_as(ctx, person.id)?;
     link_identity(ctx, person.id);
     Ok(())
 }
@@ -958,6 +980,7 @@ pub fn enter_event(ctx: &ReducerContext, code: String, phone: String) -> Result<
 pub fn enter_phone(ctx: &ReducerContext, phone: String) -> Result<(), String> {
     let phone = normalize_phone(&phone)?;
     if let Some(person) = ctx.db.person().phone().find(phone) {
+        ensure_may_act_as(ctx, person.id)?;
         link_identity(ctx, person.id);
     }
     Ok(())
@@ -996,6 +1019,7 @@ pub fn join_event(
     check_headcount(status, adults, kids)?;
     let phone = normalize_phone(&phone)?;
     let person = find_or_create_person(ctx, &phone, &name)?;
+    ensure_may_act_as(ctx, person.id)?;
     if find_guest(ctx, event.id, person.id).is_some() {
         return Err("That phone number is already on the guest list. Enter it to continue.".into());
     }
@@ -1258,9 +1282,17 @@ fn guest_detail(db: &LocalReadOnly, g: Guest) -> GuestDetail {
     }
 }
 
-/// People this caller acts as: entered phone numbers plus their claimed phone.
+/// People this caller acts as: their claimed phone, plus entered phone numbers that no
+/// account has claimed (same rule as `is_linked_to_person`).
 fn my_person_ids(ctx: &ViewContext) -> Vec<u64> {
-    let mut ids: Vec<u64> = ctx.db.person_link().identity().filter(ctx.sender()).map(|l| l.person_id).collect();
+    let mut ids: Vec<u64> = ctx
+        .db
+        .person_link()
+        .identity()
+        .filter(ctx.sender())
+        .map(|l| l.person_id)
+        .filter(|pid| ctx.db.phone_claim().person_id().filter(*pid).next().is_none())
+        .collect();
     if let Some(c) = ctx.db.phone_claim().identity().find(ctx.sender()) {
         ids.push(c.person_id);
     }

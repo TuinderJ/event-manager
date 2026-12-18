@@ -358,3 +358,35 @@ fn a_claimed_phone_lets_an_account_act_as_that_guest() {
     assert_eq!(my_guest_entries(&tc.view_context(ann())).len(), 1);
     assert_eq!(my_account(&tc.view_context(ann())).unwrap().phone, "+15552345678");
 }
+
+#[test]
+fn a_number_claimed_by_an_account_requires_that_login() {
+    let tc = TestContext::new().unwrap();
+    let e1 = setup(&tc, JoinMode::Open);
+    let gid = invite(&tc, &e1, "Ann", "555-234-5678");
+
+    // Linked anonymously before the number was claimed...
+    call(&tc, anon("a"), |ctx| enter_event(ctx, e1.code.clone(), "5552345678".into())).unwrap();
+    call(&tc, host("ann", "ann@example.com"), |ctx| claim_phone(ctx, "5552345678".into())).unwrap();
+    // ...that link stops working once an account owns the number.
+    assert!(my_guest_entries(&tc.view_context(anon("a"))).is_empty());
+    assert!(call(&tc, anon("a"), |ctx| rsvp(ctx, gid, RsvpStatus::Going, 1, 0)).is_err());
+
+    let needs_login = |r: Result<(), String>| assert_eq!(r.unwrap_err(), ACCOUNT_REQUIRED);
+    needs_login(call(&tc, anon("b"), |ctx| enter_event(ctx, e1.code.clone(), "5552345678".into())));
+    needs_login(call(&tc, anon("b"), |ctx| enter_phone(ctx, "5552345678".into())));
+    let e2 = setup(&tc, JoinMode::Open);
+    needs_login(call(&tc, anon("b"), |ctx| {
+        join_event(ctx, e2.code.clone(), "Ann".into(), "5552345678".into(), RsvpStatus::Going, 1, 0)
+    }));
+    // A different signed-in account is turned away too.
+    needs_login(call(&tc, host("eve", "eve@example.com"), |ctx| enter_event(ctx, e1.code.clone(), "5552345678".into())));
+
+    // The owning account still works, and unclaimed numbers are unaffected.
+    call(&tc, host("ann", "ann@example.com"), |ctx| rsvp(ctx, gid, RsvpStatus::Going, 1, 0)).unwrap();
+    call(&tc, host("ann", "ann@example.com"), |ctx| enter_event(ctx, e1.code.clone(), "5552345678".into())).unwrap();
+    call(&tc, anon("b"), |ctx| {
+        join_event(ctx, e2.code.clone(), "Bo".into(), "5552340001".into(), RsvpStatus::Going, 1, 0)
+    })
+    .unwrap();
+}

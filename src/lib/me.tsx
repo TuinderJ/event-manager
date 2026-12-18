@@ -6,6 +6,7 @@ import type { DbConnection } from '../module_bindings';
 import type { Cohost, ContactDetail, Event, GuestDetail, MyAccount, PublicEvent } from '../module_bindings/types';
 import { PHONE_KEY } from '../config';
 import { useConnection, useSubscription, useTableRows } from './live';
+import { isAccountRequired } from './format';
 
 interface Me {
   conn: DbConnection | null;
@@ -61,14 +62,21 @@ export function MeProvider({ children }: { children: ReactNode }) {
     setPhoneState(p);
   }, []);
 
-  // Link this browser to every guest entry for the remembered number (new invites included).
-  useEffect(() => {
-    if (conn && isActive && phone) conn.reducers.enterPhone({ phone }).catch(() => {});
-  }, [conn, isActive, phone]);
-
   const signIn = useCallback(() => {
     void auth.signinRedirect({ state: { returnTo: window.location.pathname } });
   }, [auth]);
+
+  // Link this browser to the remembered number (new invites included). If an account owns
+  // the number, only that account may use it: log in, or forget the number if signed in as
+  // someone else.
+  useEffect(() => {
+    if (!conn || !isActive || !phone) return;
+    conn.reducers.enterPhone({ phone }).catch(e => {
+      if (!isAccountRequired(e)) return;
+      setPhone(null);
+      if (!auth.isAuthenticated) signIn();
+    });
+  }, [conn, isActive, phone, setPhone, signIn, auth.isAuthenticated]);
   const signOut = useCallback(() => {
     auth.signoutRedirect().catch(() => auth.removeUser().then(() => window.location.assign('/')));
   }, [auth]);

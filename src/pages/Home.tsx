@@ -3,7 +3,7 @@ import type { Timestamp } from 'spacetimedb';
 import { useMe } from '../lib/me';
 import { Link, navigate } from '../lib/router';
 import { useToast } from '../lib/toast';
-import { errMsg, formatPhone, formatPhoneInput, formatShortDate, isArchived, isPast, normalizePhone } from '../lib/format';
+import { errMsg, isAccountRequired, formatPhone, formatPhoneInput, formatShortDate, isArchived, isPast, normalizePhone } from '../lib/format';
 import { PencilIcon, PlusIcon, XIcon } from '../components/Icons';
 import { Modal } from '../components/Modal';
 import type { ContactDetail } from '../module_bindings/types';
@@ -288,11 +288,18 @@ function Landing() {
   const me = useMe();
   const toast = useToast();
   const [phone, setPhone] = useState('');
-  const submit = (e: FormEvent) => {
+  const submit = async (e: FormEvent) => {
     e.preventDefault();
     const p = normalizePhone(phone);
     if (!p) return toast('Enter a valid 10-digit US phone number');
-    me.setPhone(p);
+    if (!me.conn) return toast('Not connected yet, try again in a moment');
+    try {
+      await me.conn.reducers.enterPhone({ phone: p });
+      me.setPhone(p);
+    } catch (ex) {
+      if (isAccountRequired(ex)) me.signIn();
+      else toast(errMsg(ex));
+    }
   };
   return (
     <div className="page landing">

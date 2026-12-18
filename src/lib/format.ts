@@ -151,6 +151,9 @@ export function downloadIcs(ev: PublicEvent) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
+/** The server refused because an account owns this number: the user must log in. */
+export const isAccountRequired = (e: unknown) => /belongs to an account/.test(errMsg(e));
+
 export function errMsg(e: unknown): string {
   const m = e instanceof Error ? e.message : String(e);
   return m.replace(/^(Error:\s*)+/, '') || 'Something went wrong';

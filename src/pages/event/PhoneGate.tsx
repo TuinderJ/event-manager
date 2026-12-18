@@ -4,7 +4,8 @@ import type { DbConnection } from '../../module_bindings';
 import { Modal } from '../../components/Modal';
 import { StatusPicker } from '../../components/StatusPicker';
 import { Stepper } from '../../components/Stepper';
-import { errMsg, formatPhone, formatPhoneInput, normalizePhone, type StatusTag } from '../../lib/format';
+import { errMsg, formatPhone, formatPhoneInput, isAccountRequired, normalizePhone, type StatusTag } from '../../lib/format';
+import { useMe } from '../../lib/me';
 
 export type GateState =
   | { step: 'phone'; error?: string }
@@ -43,6 +44,7 @@ function PhoneForm({ conn, event, error, onLinked, onNeedsJoin, onNotInvited }: 
   onNeedsJoin: (p: string) => void;
   onNotInvited: (p: string) => void;
 }) {
+  const me = useMe();
   const [phone, setPhone] = useState('');
   const [err, setErr] = useState(error ?? '');
   const [busy, setBusy] = useState(false);
@@ -58,6 +60,10 @@ function PhoneForm({ conn, event, error, onLinked, onNeedsJoin, onNotInvited }: 
       onLinked(p);
     } catch (ex) {
       const msg = errMsg(ex);
+      if (isAccountRequired(ex) && !me.isLoggedIn) {
+        me.signIn();
+        return;
+      }
       if (/isn't on the guest list/.test(msg)) {
         if (event.joinMode.tag === 'Open') onNeedsJoin(p);
         else onNotInvited(p);
@@ -100,6 +106,7 @@ function JoinForm({ conn, event, phone, onBack, onJoined }: {
   onBack: () => void;
   onJoined: (p: string) => void;
 }) {
+  const me = useMe();
   const [name, setName] = useState('');
   const [status, setStatus] = useState<StatusTag>('Going');
   const [adults, setAdults] = useState(1);
@@ -117,6 +124,7 @@ function JoinForm({ conn, event, phone, onBack, onJoined }: {
       await conn.reducers.joinEvent({ code: event.code, name, phone, status: { tag: status as 'Going' | 'Maybe' }, adults, kids });
       onJoined(phone);
     } catch (ex) {
+      if (isAccountRequired(ex) && !me.isLoggedIn) return me.signIn();
       setErr(errMsg(ex));
     } finally {
       setBusy(false);
