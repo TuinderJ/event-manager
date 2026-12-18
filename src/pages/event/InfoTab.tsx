@@ -10,6 +10,7 @@ import {
   STATUS, downloadIcs, errMsg, formatPhone, formatPhoneInput, formatWhen, inviteMessage, inviteUrl, mapsUrl, normalizePhone, plural, smsUrl, type StatusTag,
 } from '../../lib/format';
 import { EventForm } from './EventForm';
+import { matchesContact } from '../Contacts';
 import type { EventCtx } from './context';
 
 export function InfoTab({ ctx }: { ctx: EventCtx }) {
@@ -442,9 +443,7 @@ function GuestRow({ ctx, guest, expanded, onToggle, onEdit }: {
             options={['Invited', 'Going', 'Maybe', 'Declined']}
             value={local.status}
             pending={pending}
-            onChange={async s => {
-              if (await save({ ...local, status: s })) onToggle();
-            }}
+            onChange={s => void save({ ...local, status: s })}
           />
           {attending && (
             <button type="button" className="btn btn-small btn-ghost" disabled={pending} onClick={async () => { if (await save(local)) onToggle(); }}>
@@ -565,10 +564,8 @@ function AddGuestModal({ ctx, onClose }: { ctx: EventCtx; onClose: () => void })
     return <GuestModal ctx={ctx} onClose={onClose} onBack={available.length > 0 ? () => setMode('contacts') : undefined} />;
   }
 
-  const q = query.trim().toLowerCase();
-  const digits = q.replace(/\D/g, '');
   const shown = [...available]
-    .filter(c => !q || c.name.toLowerCase().includes(q) || (digits.length > 0 && c.phone.includes(digits)))
+    .filter(c => matchesContact(c, query))
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
   const toggle = (id: bigint) => {
     const next = new Set(picked);
@@ -595,7 +592,7 @@ function AddGuestModal({ ctx, onClose }: { ctx: EventCtx; onClose: () => void })
       <input
         className="search-input"
         type="search"
-        placeholder="Search your contacts"
+        placeholder="Search by name or number"
         value={query}
         onChange={e => setQuery(e.target.value)}
         aria-label="Search your contacts"

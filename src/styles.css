@@ -454,3 +454,11 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .contact-list li { display: flex; align-items: center; gap: 2px; padding: 8px 0; border-bottom: 1px solid var(--border); }
 .contact-list li:last-child { border-bottom: none; }
 .inline-icon { width: 28px; height: 28px; vertical-align: middle; margin-left: 2px; }
+
+/* ─── Contacts page ──────────────────────────────────────────────────────── */
+.back-link { align-self: flex-start; color: var(--muted); text-decoration: none; padding: 6px 0; }
+.search-bar { position: sticky; top: calc(52px + 1px + env(safe-area-inset-top)); z-index: 2; background: var(--bg); margin: -4px -12px 0; padding: 8px 12px; }
+.search-bar .search-input { margin-top: 0; }
+.nav-card { display: flex; align-items: center; gap: 8px; text-decoration: none; color: inherit; }
+.nav-card .card-title { margin: 0; flex: 1; font-weight: 700; }
+.nav-card .chevron { font-size: 22px; color: var(--muted); line-height: 1; }

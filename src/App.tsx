@@ -7,6 +7,7 @@ import { ToastProvider } from './lib/toast';
 import { Home } from './pages/Home';
 import { NewEvent } from './pages/NewEvent';
 import { EventPage } from './pages/EventPage';
+import { Contacts } from './pages/Contacts';
 
 function Routes() {
   const path = usePath();
@@ -24,6 +25,7 @@ function Routes() {
   }
   if (path === '/' || path === '') return <Home />;
   if (path === '/new') return <NewEvent />;
+  if (path === '/contacts') return <Contacts />;
   const m = path.match(/^\/event\/([^/]+)\/?$/);
   if (m) return <EventPage key={m[1]} code={decodeURIComponent(m[1]).toLowerCase()} />;
   return (
