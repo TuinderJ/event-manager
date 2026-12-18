@@ -88,6 +88,13 @@ export function EventPage({ code }: { code: string }) {
     });
   }, [needsGate, event, me.conn, me.isActive, me.phone]);
 
+  // Keep the header (Log in, theme) usable above the phone prompt: someone with an
+  // account can sign in instead of entering a number.
+  useEffect(() => {
+    document.body.classList.toggle('header-over-modal', !!(needsGate && gate));
+    return () => document.body.classList.remove('header-over-modal');
+  }, [needsGate, gate]);
+
   const [tab, setTab] = useState<Tab>('info');
   const [settledTab, setSettledTab] = useState<Tab>('info');
 

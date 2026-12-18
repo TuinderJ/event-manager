@@ -464,3 +464,6 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .nav-card .chevron { font-size: 22px; color: var(--muted); line-height: 1; }
 
 .cohost-contact { flex: 1; display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+
+/* The event page's phone prompt leaves the header (Log in) usable above its backdrop. */
+body.header-over-modal .header { z-index: 55; }
