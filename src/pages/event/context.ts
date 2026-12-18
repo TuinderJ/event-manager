@@ -1,6 +1,6 @@
 import type { Identity } from 'spacetimedb';
 import type { DbConnection } from '../../module_bindings';
-import type { Claimant, Cohost, ContactDetail, GuestDetail, MenuItem, PublicClaim, PublicEvent, PublicGuest, PublicHost } from '../../module_bindings/types';
+import type { Claimant, CohostDetail, ContactDetail, GuestDetail, MenuItem, PublicClaim, PublicEvent, PublicGuest, PublicHost } from '../../module_bindings/types';
 
 /** Everything the event page's tabs need, resolved once in EventPage. */
 export interface EventCtx {
@@ -22,7 +22,7 @@ export interface EventCtx {
   /** The signed-in user's contact list. */
   contacts: readonly ContactDetail[];
   /** Co-host grants (managers only). */
-  cohosts: Cohost[];
+  cohosts: CohostDetail[];
   /** Who the caller claims items as, if anyone. */
   claimant?: Claimant;
   /** Pass as `asGuest` to reducers: undefined for hosts. */

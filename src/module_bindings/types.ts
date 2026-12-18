@@ -47,6 +47,17 @@ export const Cohost = __t.object("Cohost", {
 });
 export type Cohost = __Infer<typeof Cohost>;
 
+export const CohostDetail = __t.object("CohostDetail", {
+  id: __t.u64(),
+  eventId: __t.u64(),
+  get kind() {
+    return ContactKind;
+  },
+  contact: __t.string(),
+  linked: __t.bool(),
+});
+export type CohostDetail = __Infer<typeof CohostDetail>;
+
 export const Contact = __t.object("Contact", {
   id: __t.u64(),
   owner: __t.identity(),

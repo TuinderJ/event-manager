@@ -21,5 +21,5 @@ export default __t.row({
     return ContactKind;
   },
   contact: __t.string(),
-  createdAt: __t.timestamp().name("created_at"),
+  linked: __t.bool(),
 });

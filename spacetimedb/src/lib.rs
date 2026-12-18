@@ -288,6 +288,18 @@ pub struct PublicHost {
     pub is_owner: bool,
 }
 
+/// A co-host grant as the event's managers see it.
+#[derive(SpacetimeType)]
+pub struct CohostDetail {
+    pub id: u64,
+    pub event_id: u64,
+    pub kind: ContactKind,
+    pub contact: String,
+    /// An account already matches this grant (its email, or it claimed the phone), so the
+    /// co-host gets access as soon as they sign in. False means they still need an invite.
+    pub linked: bool,
+}
+
 /// A guest as other guests see them: no phone number.
 #[derive(SpacetimeType)]
 pub struct PublicGuest {
@@ -1465,8 +1477,23 @@ fn managed_guests(ctx: &ViewContext) -> Vec<GuestDetail> {
 }
 
 #[spacetimedb::view(accessor = managed_cohosts, public)]
-fn managed_cohosts(ctx: &ViewContext) -> Vec<Cohost> {
-    managed_event_list(ctx).into_iter().flat_map(|e| ctx.db.cohost().event_id().filter(e.id)).collect()
+fn managed_cohosts(ctx: &ViewContext) -> Vec<CohostDetail> {
+    managed_event_list(ctx)
+        .into_iter()
+        .flat_map(|e| ctx.db.cohost().event_id().filter(e.id))
+        .map(|c| {
+            let linked = match c.kind {
+                ContactKind::Email => ctx.db.user_account().email().filter(&c.contact).next().is_some(),
+                ContactKind::Phone => ctx
+                    .db
+                    .person()
+                    .phone()
+                    .find(&c.contact)
+                    .is_some_and(|p| ctx.db.phone_claim().person_id().filter(p.id).next().is_some()),
+            };
+            CohostDetail { id: c.id, event_id: c.event_id, kind: c.kind, contact: c.contact, linked }
+        })
+        .collect()
 }
 
 #[cfg(test)]

@@ -3,7 +3,7 @@ import { useAuth } from 'react-oidc-context';
 import { useSpacetimeDB } from 'spacetimedb/react';
 import type { Identity } from 'spacetimedb';
 import type { DbConnection } from '../module_bindings';
-import type { Cohost, ContactDetail, Event, GuestDetail, MyAccount, PublicEvent } from '../module_bindings/types';
+import type { CohostDetail, ContactDetail, Event, GuestDetail, MyAccount, PublicEvent } from '../module_bindings/types';
 import { PHONE_KEY } from '../config';
 import { useConnection, useSubscription, useTableRows } from './live';
 import { isAccountRequired } from './format';
@@ -21,7 +21,7 @@ interface Me {
   managedEvents: readonly Event[];
   managedGuests: readonly GuestDetail[];
   contacts: readonly ContactDetail[];
-  managedCohosts: readonly Cohost[];
+  managedCohosts: readonly CohostDetail[];
   ready: boolean;
   /** The guest phone number remembered on this device (+1XXXXXXXXXX). */
   phone: string | null;
@@ -63,7 +63,7 @@ export function MeProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signIn = useCallback(() => {
-    void auth.signinRedirect({ state: { returnTo: window.location.pathname } });
+    void auth.signinRedirect({ state: { returnTo: window.location.pathname + window.location.search } });
   }, [auth]);
 
   // Link this browser to the remembered number (new invites included). If an account owns

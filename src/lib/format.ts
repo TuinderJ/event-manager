@@ -97,11 +97,13 @@ export const browserTimeZone = () => Intl.DateTimeFormat().resolvedOptions().tim
 /** "Hi Ann! You're invited to … RSVP and see the menu here: <link>" */
 export function inviteMessage(guestName: string, ev: PublicEvent): string {
   const first = guestName.trim().split(/\s+/)[0] || guestName;
-  const when = new Intl.DateTimeFormat('en-US', {
+  return `Hi ${first}! You're invited to ${ev.title} on ${eventWhen(ev)}. RSVP and see what's on the menu here: ${inviteUrl(ev.code)}`;
+}
+
+const eventWhen = (ev: PublicEvent) =>
+  new Intl.DateTimeFormat('en-US', {
     weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: safeZone(ev.timeZone), timeZoneName: 'short',
   }).format(ev.startsAt.toDate());
-  return `Hi ${first}! You're invited to ${ev.title} on ${when}. RSVP and see what's on the menu here: ${inviteUrl(ev.code)}`;
-}
 
 /** sms: link that opens the texting app with the number and message filled in. */
 export function smsUrl(phone: string, body: string): string {
@@ -110,6 +112,17 @@ export function smsUrl(phone: string, body: string): string {
 }
 
 export const inviteUrl = (code: string) => `${window.location.origin}/event/${code}`;
+
+/** Opening this signs the co-host in and brings them back to the event. */
+export const cohostInviteUrl = (code: string) => `${inviteUrl(code)}?cohost`;
+
+export function cohostInviteMessage(hostName: string, ev: PublicEvent): string {
+  return `Hi! ${hostName} added you as a co-host for ${ev.title} on ${eventWhen(ev)}. Log in here to help manage the guest list and menu: ${cohostInviteUrl(ev.code)}`;
+}
+
+/** mailto: link with the subject and message filled in. */
+export const mailtoUrl = (email: string, subject: string, body: string) =>
+  `mailto:${email}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
 
 export function mapsUrl(location: string): string {
   return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(location)}`;

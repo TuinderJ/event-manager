@@ -7,6 +7,7 @@ import { Link } from '../lib/router';
 import { InfoTab } from './event/InfoTab';
 import { MenuTab } from './event/MenuTab';
 import { PhoneGate, type GateState } from './event/PhoneGate';
+import { CohostJoin } from './event/CohostJoin';
 import type { EventCtx } from './event/context';
 
 type Tab = 'info' | 'menu';
@@ -34,10 +35,29 @@ export function EventPage({ code }: { code: string }) {
   const owner = !!(managed && me.identity && managed.owner.isEqual(me.identity));
   const myGuest = event ? me.guestEntries.find(g => g.eventId === event.id) : undefined;
 
+  // ─── Co-host invite link (?cohost) ──────────────────────────────────────
+  // Signed out: go log in and come back here. Signed in with access: drop the flag.
+  // Signed in without access: ask for the phone number the owner added them by.
+  const [cohostInvite, setCohostInvite] = useState(() => new URLSearchParams(window.location.search).has('cohost'));
+  const endCohostInvite = () => {
+    window.history.replaceState(null, '', window.location.pathname);
+    setCohostInvite(false);
+  };
+  const sentToLogin = useRef(false);
+  useEffect(() => {
+    if (!cohostInvite) return;
+    if (!me.isLoggedIn) {
+      // Once only: a second redirect would cancel the first one's navigation.
+      if (!sentToLogin.current) me.signIn();
+      sentToLogin.current = true;
+    } else if (manager) endCohostInvite();
+  }, [cohostInvite, me.isLoggedIn, manager]);
+  const showCohostJoin = cohostInvite && me.isLoggedIn && me.ready && !!event && !manager;
+
   // ─── Phone gate ─────────────────────────────────────────────────────────
   const [gate, setGate] = useState<GateState | null>(null);
   const tried = useRef<string | null>(null);
-  const needsGate = !!event && me.ready && !manager && !myGuest;
+  const needsGate = !!event && me.ready && !manager && !myGuest && !cohostInvite;
 
   useEffect(() => {
     if (!needsGate || !event || !me.conn || !me.isActive) {
@@ -139,6 +159,7 @@ export function EventPage({ code }: { code: string }) {
           </div>
         </div>
       </div>
+      {showCohostJoin && <CohostJoin event={event} onSkip={endCohostInvite} />}
       {showGate && (
         <PhoneGate
           conn={me.conn}

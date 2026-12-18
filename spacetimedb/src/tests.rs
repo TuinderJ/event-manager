@@ -390,3 +390,24 @@ fn a_number_claimed_by_an_account_requires_that_login() {
     })
     .unwrap();
 }
+
+#[test]
+fn cohosts_show_whether_an_account_is_linked() {
+    let tc = TestContext::new().unwrap();
+    let e = setup(&tc, JoinMode::InviteOnly);
+    let owner = || host("owner", "owner@example.com");
+    for contact in ["pat@example.com", "sam@example.com", "555-234-5678", "555-234-5679"] {
+        call(&tc, owner(), |ctx| add_cohost(ctx, e.id, contact.into())).unwrap();
+    }
+    // Pat has an account under that email; the owner of +15552345678 claimed it.
+    call(&tc, host("pat", "pat@example.com"), |ctx| set_display_name(ctx, "Pat".into())).unwrap();
+    call(&tc, host("lee", "lee@example.com"), |ctx| claim_phone(ctx, "5552345678".into())).unwrap();
+
+    let linked = |contact: &str| {
+        managed_cohosts(&tc.view_context(owner())).into_iter().find(|c| c.contact == contact).unwrap().linked
+    };
+    assert!(linked("pat@example.com"));
+    assert!(!linked("sam@example.com"));
+    assert!(linked("+15552345678"));
+    assert!(!linked("+15552345679"));
+}

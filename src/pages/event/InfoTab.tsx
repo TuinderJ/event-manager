@@ -7,7 +7,7 @@ import { CalendarIcon, ClockIcon, MessageIcon, PencilIcon, PinIcon, PlusIcon, Sh
 import { useToast } from '../../lib/toast';
 import { navigate } from '../../lib/router';
 import {
-  STATUS, downloadIcs, errMsg, formatPhone, formatPhoneInput, formatWhen, inviteMessage, inviteUrl, mapsUrl, normalizePhone, plural, smsUrl, type StatusTag,
+  STATUS, cohostInviteMessage, downloadIcs, mailtoUrl, errMsg, formatPhone, formatPhoneInput, formatWhen, inviteMessage, inviteUrl, mapsUrl, normalizePhone, plural, smsUrl, type StatusTag,
 } from '../../lib/format';
 import { EventForm } from './EventForm';
 import { matchesContact } from '../Contacts';
@@ -170,7 +170,13 @@ function EventCard({ ctx }: { ctx: EventCtx }) {
           <ul>
             {pendingCohosts.map(c => (
               <li key={String(c.id)}>
-                <span>{c.kind.tag === 'Phone' ? formatPhone(c.contact) : c.contact}</span>
+                <span className="cohost-contact">
+                  {c.kind.tag === 'Phone' ? formatPhone(c.contact) : c.contact}
+                  {!c.linked && <span className="muted small">Not signed in yet</span>}
+                </span>
+                {!ctx.archived && !c.linked && (
+                  <SendCohostInvite ctx={ctx} cohost={c} />
+                )}
                 {!ctx.archived && (
                   <button
                     type="button"
@@ -191,7 +197,7 @@ function EventCard({ ctx }: { ctx: EventCtx }) {
               </li>
             ))}
           </ul>
-          <p className="muted small">Co-hosts show up under "Hosted by" after they sign in.</p>
+          <p className="muted small">Co-hosts show up under "Hosted by" after they sign in. Send an invite to anyone who hasn't yet.</p>
         </div>
       )}
 
@@ -620,5 +626,32 @@ function AddGuestModal({ ctx, onClose }: { ctx: EventCtx; onClose: () => void })
         </button>
       </div>
     </Modal>
+  );
+}
+
+/** Opens the texting app (phone co-hosts) or email (email co-hosts) with a co-host invite. */
+function SendCohostInvite({ ctx, cohost }: { ctx: EventCtx; cohost: EventCtx['cohosts'][number] }) {
+  const toast = useToast();
+  const me = ctx.hosts.find(h => ctx.identity && h.identity.isEqual(ctx.identity));
+  const message = cohostInviteMessage(me?.name || ctx.event.hostName, ctx.event);
+  const href = cohost.kind.tag === 'Phone'
+    ? smsUrl(cohost.contact, message)
+    : mailtoUrl(cohost.contact, `Co-host ${ctx.event.title} with me`, message);
+  const label = cohost.kind.tag === 'Phone' ? formatPhone(cohost.contact) : cohost.contact;
+  return (
+    <a
+      className="icon-btn"
+      href={href}
+      aria-label={`Send co-host invite to ${label}`}
+      title="Send invite"
+      onClick={() => {
+        // Computers usually can't send texts: also copy the message so it can be pasted.
+        if (cohost.kind.tag === 'Phone' && !window.matchMedia('(pointer: coarse)').matches) {
+          void navigator.clipboard?.writeText(message).then(() => toast('Invite message copied', 'info'));
+        }
+      }}
+    >
+      <MessageIcon width={16} height={16} />
+    </a>
   );
 }
