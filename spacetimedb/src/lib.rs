@@ -1,17 +1,25 @@
 //! Event manager module.
 //!
+//! Data model:
+//! - **`person`**: anyone who can be invited, identified by a unique US phone number.
+//!   Stored once, however many events or contact lists they appear in.
+//! - **`user_account`**: a SpacetimeAuth login (hosts). It links to a person only when the
+//!   user claims a phone number (`phone_claim`).
+//! - **`guest`**: a person's RSVP to one event; points at `person` for name and phone.
+//! - **`contact`**: a host's contact list, one row per (host, person).
+//!
 //! Two kinds of callers:
 //! - **Hosts** sign in with SpacetimeAuth. They create events (owner) or are granted
 //!   co-host access by the owner via an email address or phone number.
-//! - **Guests** are unauthenticated. They open an event by its share code and enter
-//!   their phone number, which links their connection identity to a guest entry
-//!   (`enter_event` / `join_event`). Phone numbers are not verified by design.
+//! - **Guests** are unauthenticated. They open an event by its share code and enter their
+//!   phone number, which links their connection identity to that person (`person_link`).
+//!   Phone numbers are not verified by design.
 //!
 //! All tables are private. Clients read through views:
 //! - `event_details(code)`, `event_hosts(code)`, `event_guests(code)`, `event_menu(code)`,
-//!   `event_claims(code)`: anyone holding the share code; guest phone numbers are never included.
-//! - `my_account`, `my_guest_entries`, `my_guest_events`, `managed_events`, `managed_guests`,
-//!   `managed_cohosts`: per caller.
+//!   `event_claims(code)`: anyone holding the share code; phone numbers are never included.
+//! - `my_account`, `my_guest_entries`, `my_guest_events`, `my_contacts`, `managed_events`,
+//!   `managed_guests`, `managed_cohosts`: per caller.
 //!
 //! An event is archived (fully read-only, except deletion by the owner) one week after it starts.
 
@@ -39,6 +47,7 @@ const MAX_NAME: usize = 100;
 const MAX_TEXT: usize = 5000;
 const MAX_QUANTITY: u32 = 1000;
 const MAX_HEADCOUNT: u32 = 100;
+const MAX_BATCH: usize = 200;
 const CODE_LEN: usize = 8;
 /// Events become read-only this long after they start.
 const ARCHIVE_AFTER_MICROS: i64 = 7 * 24 * 60 * 60 * 1_000_000;
@@ -96,6 +105,21 @@ pub enum ContactKind {
 
 // ─── Tables ─────────────────────────────────────────────────────────────────
 
+/// Anyone who can be invited. One row per phone number.
+#[spacetimedb::table(accessor = person)]
+#[derive(Clone)]
+pub struct Person {
+    #[primary_key]
+    #[auto_inc]
+    pub id: u64,
+    /// Normalized US phone number, +1XXXXXXXXXX.
+    #[unique]
+    pub phone: String,
+    /// Shared name: renaming here renames the person in every event and contact list.
+    pub name: String,
+    pub created_at: Timestamp,
+}
+
 /// A host who signed in with SpacetimeAuth.
 #[spacetimedb::table(accessor = user_account)]
 #[derive(Clone)]
@@ -106,11 +130,31 @@ pub struct UserAccount {
     /// Lower-cased email from the login token, or "".
     #[index(btree)]
     pub email: String,
-    /// Phone number the user claimed (+1XXXXXXXXXX), or "".
-    #[index(btree)]
-    pub phone: String,
     pub created_at: Timestamp,
     pub last_login_at: Timestamp,
+}
+
+/// The person (phone number) a signed-in user claimed as theirs. Not verified by design,
+/// so several accounts may claim the same person.
+#[spacetimedb::table(accessor = phone_claim)]
+pub struct PhoneClaim {
+    #[primary_key]
+    pub identity: Identity,
+    #[index(btree)]
+    pub person_id: u64,
+}
+
+/// A host's contact list: one row per (owner, person).
+#[spacetimedb::table(accessor = contact)]
+pub struct Contact {
+    #[primary_key]
+    #[auto_inc]
+    pub id: u64,
+    #[index(btree)]
+    pub owner: Identity,
+    #[index(btree)]
+    pub person_id: u64,
+    pub created_at: Timestamp,
 }
 
 #[spacetimedb::table(accessor = event)]
@@ -135,7 +179,6 @@ pub struct Event {
     pub created_at: Timestamp,
     pub updated_at: Timestamp,
     /// Whether guests may add their own (custom) menu items.
-    #[default(true)]
     pub allow_custom_items: bool,
 }
 
@@ -155,6 +198,7 @@ pub struct Cohost {
     pub created_at: Timestamp,
 }
 
+/// A person's RSVP to one event. Name and phone live on `person`.
 #[spacetimedb::table(accessor = guest)]
 #[derive(Clone)]
 pub struct Guest {
@@ -163,10 +207,8 @@ pub struct Guest {
     pub id: u64,
     #[index(btree)]
     pub event_id: u64,
-    pub name: String,
-    /// Normalized US phone number, +1XXXXXXXXXX.
     #[index(btree)]
-    pub phone: String,
+    pub person_id: u64,
     pub status: RsvpStatus,
     /// Adults including the guest themself.
     pub adults: u32,
@@ -176,16 +218,16 @@ pub struct Guest {
     pub responded_at: Option<Timestamp>,
 }
 
-/// Links a connection identity to the guest entry it entered a phone number for.
-#[spacetimedb::table(accessor = guest_link)]
-pub struct GuestLink {
+/// Links a connection identity to the person whose phone number it entered.
+#[spacetimedb::table(accessor = person_link)]
+pub struct PersonLink {
     #[primary_key]
     #[auto_inc]
     pub id: u64,
     #[index(btree)]
     pub identity: Identity,
     #[index(btree)]
-    pub guest_id: u64,
+    pub person_id: u64,
 }
 
 #[spacetimedb::table(accessor = menu_item)]
@@ -251,11 +293,27 @@ pub struct PublicHost {
 pub struct PublicGuest {
     pub id: u64,
     pub event_id: u64,
+    pub person_id: u64,
     pub name: String,
     pub status: RsvpStatus,
     pub adults: u32,
     pub kids: u32,
     pub source: GuestSource,
+}
+
+/// A guest with the person's name and phone, for the guest themself and for hosts.
+#[derive(SpacetimeType)]
+pub struct GuestDetail {
+    pub id: u64,
+    pub event_id: u64,
+    pub person_id: u64,
+    pub name: String,
+    pub phone: String,
+    pub status: RsvpStatus,
+    pub adults: u32,
+    pub kids: u32,
+    pub source: GuestSource,
+    pub responded_at: Option<Timestamp>,
 }
 
 #[derive(SpacetimeType)]
@@ -266,6 +324,23 @@ pub struct PublicClaim {
     pub claimant: Claimant,
     pub claimant_name: String,
     pub quantity: u32,
+}
+
+#[derive(SpacetimeType)]
+pub struct MyAccount {
+    pub identity: Identity,
+    pub display_name: String,
+    pub email: String,
+    /// The claimed phone number, or "".
+    pub phone: String,
+}
+
+#[derive(SpacetimeType)]
+pub struct ContactDetail {
+    pub id: u64,
+    pub person_id: u64,
+    pub name: String,
+    pub phone: String,
 }
 
 // ─── Validation helpers ─────────────────────────────────────────────────────
@@ -365,28 +440,39 @@ fn require_login(ctx: &ReducerContext) -> Result<UserAccount, String> {
             identity: ctx.sender(),
             display_name: clean_text(&claims.name, "Name", MAX_NAME, false)?,
             email: claims.email,
-            phone: String::new(),
             created_at: ctx.timestamp,
             last_login_at: ctx.timestamp,
         }),
     })
 }
 
-fn is_cohost(cohosts: impl Iterator<Item = Cohost>, event_id: u64) -> bool {
-    cohosts.into_iter().any(|c| c.event_id == event_id)
+/// The phone number an account claimed, or "".
+fn claimed_phone(db: &LocalReadOnly, identity: Identity) -> String {
+    db.phone_claim()
+        .identity()
+        .find(identity)
+        .and_then(|c| db.person().id().find(c.person_id))
+        .map(|p| p.phone)
+        .unwrap_or_default()
 }
 
-/// True if `acct` may manage `event` (owner or co-host). Shared by reducers and views.
-fn account_manages(
-    acct: &UserAccount,
-    event: &Event,
-    by_contact: impl Fn(&str) -> Vec<Cohost>,
-) -> bool {
+fn claimed_phone_rw(ctx: &ReducerContext, identity: Identity) -> String {
+    ctx.db
+        .phone_claim()
+        .identity()
+        .find(identity)
+        .and_then(|c| ctx.db.person().id().find(c.person_id))
+        .map(|p| p.phone)
+        .unwrap_or_default()
+}
+
+/// True if the account (with its email and claimed phone) may manage `event`.
+fn account_manages(acct: &UserAccount, phone: &str, event: &Event, by_contact: impl Fn(&str) -> Vec<Cohost>) -> bool {
     if event.owner == acct.identity {
         return true;
     }
-    (!acct.email.is_empty() && is_cohost(by_contact(&acct.email).into_iter(), event.id))
-        || (!acct.phone.is_empty() && is_cohost(by_contact(&acct.phone).into_iter(), event.id))
+    let granted = |c: &str| !c.is_empty() && by_contact(c).iter().any(|g| g.event_id == event.id);
+    granted(&acct.email) || granted(phone)
 }
 
 fn is_archived(event: &Event, now: Timestamp) -> bool {
@@ -411,13 +497,15 @@ fn find_event_by_code(ctx: &ReducerContext, code: &str) -> Result<Event, String>
 /// Caller can manage the event if signed in and owner or co-host. Does not error.
 fn can_manage(ctx: &ReducerContext, event: &Event) -> bool {
     let Ok(acct) = require_login(ctx) else { return false };
-    account_manages(&acct, event, |c| ctx.db.cohost().contact().filter(c).collect())
+    let phone = claimed_phone_rw(ctx, acct.identity);
+    account_manages(&acct, &phone, event, |c| ctx.db.cohost().contact().filter(c).collect())
 }
 
 fn require_manager(ctx: &ReducerContext, event_id: u64) -> Result<Event, String> {
     let acct = require_login(ctx)?;
     let event = find_event(ctx, event_id)?;
-    if !account_manages(&acct, &event, |c| ctx.db.cohost().contact().filter(c).collect()) {
+    let phone = claimed_phone_rw(ctx, acct.identity);
+    if !account_manages(&acct, &phone, &event, |c| ctx.db.cohost().contact().filter(c).collect()) {
         return Err("You don't have access to manage this event".into());
     }
     ensure_not_archived(ctx, &event)?;
@@ -433,29 +521,79 @@ fn require_owner(ctx: &ReducerContext, event_id: u64) -> Result<Event, String> {
     Ok(event)
 }
 
-fn is_linked(ctx: &ReducerContext, guest_id: u64) -> bool {
-    ctx.db.guest_link().identity().filter(ctx.sender()).any(|l| l.guest_id == guest_id)
+// ─── People, links and contacts ─────────────────────────────────────────────
+
+/// The caller acts as this person: they entered its phone number, or claimed it on their account.
+fn is_linked_to_person(ctx: &ReducerContext, person_id: u64) -> bool {
+    ctx.db.person_link().identity().filter(ctx.sender()).any(|l| l.person_id == person_id)
+        || ctx.db.phone_claim().identity().find(ctx.sender()).is_some_and(|c| c.person_id == person_id)
 }
 
-/// The caller may act as this guest: they entered its phone number, or they manage the event.
+fn link_identity(ctx: &ReducerContext, person_id: u64) {
+    if !ctx.db.person_link().identity().filter(ctx.sender()).any(|l| l.person_id == person_id) {
+        ctx.db.person_link().insert(PersonLink { id: 0, identity: ctx.sender(), person_id });
+    }
+}
+
+/// Finds the person with this (normalized) phone, or creates them with `name`.
+/// An existing person keeps their name.
+fn find_or_create_person(ctx: &ReducerContext, phone: &str, name: &str) -> Result<Person, String> {
+    if let Some(p) = ctx.db.person().phone().find(phone.to_string()) {
+        return Ok(p);
+    }
+    let name = clean_text(name, "Name", MAX_NAME, true)?;
+    Ok(ctx.db.person().insert(Person { id: 0, phone: phone.to_string(), name, created_at: ctx.timestamp }))
+}
+
+fn rename_person(ctx: &ReducerContext, person: Person, name: &str) -> Result<Person, String> {
+    let name = clean_text(name, "Name", MAX_NAME, true)?;
+    if name == person.name {
+        return Ok(person);
+    }
+    Ok(ctx.db.person().id().update(Person { name, ..person }))
+}
+
+fn has_contact(ctx: &ReducerContext, owner: Identity, person_id: u64) -> bool {
+    ctx.db.contact().owner().filter(owner).any(|c| c.person_id == person_id)
+}
+
+fn ensure_contact(ctx: &ReducerContext, person_id: u64) {
+    if !has_contact(ctx, ctx.sender(), person_id) {
+        ctx.db.contact().insert(Contact { id: 0, owner: ctx.sender(), person_id, created_at: ctx.timestamp });
+    }
+}
+
+fn find_guest(ctx: &ReducerContext, event_id: u64, person_id: u64) -> Option<Guest> {
+    ctx.db.guest().person_id().filter(person_id).find(|g| g.event_id == event_id)
+}
+
+/// The caller may act as this guest: they are linked to the guest's person, or manage the event.
 fn require_guest(ctx: &ReducerContext, guest_id: u64) -> Result<(Guest, Event), String> {
     let guest = ctx.db.guest().id().find(guest_id).ok_or("Guest not found")?;
     let event = find_event(ctx, guest.event_id)?;
-    if !is_linked(ctx, guest_id) && !can_manage(ctx, &event) {
+    if !is_linked_to_person(ctx, guest.person_id) && !can_manage(ctx, &event) {
         return Err("Enter your phone number for this event first".into());
     }
     ensure_not_archived(ctx, &event)?;
     Ok((guest, event))
 }
 
-fn find_guest_by_phone(ctx: &ReducerContext, event_id: u64, phone: &str) -> Option<Guest> {
-    ctx.db.guest().event_id().filter(event_id).find(|g| g.phone == phone)
-}
-
-fn link_identity(ctx: &ReducerContext, guest_id: u64) {
-    if !is_linked(ctx, guest_id) {
-        ctx.db.guest_link().insert(GuestLink { id: 0, identity: ctx.sender(), guest_id });
+fn insert_invited_guest(ctx: &ReducerContext, event_id: u64, person_id: u64) -> Result<Guest, String> {
+    if find_guest(ctx, event_id, person_id).is_some() {
+        return Err("That phone number is already on the guest list".into());
     }
+    ensure_contact(ctx, person_id);
+    Ok(ctx.db.guest().insert(Guest {
+        id: 0,
+        event_id,
+        person_id,
+        status: RsvpStatus::Invited,
+        adults: 1,
+        kids: 0,
+        source: GuestSource::Invited,
+        created_at: ctx.timestamp,
+        responded_at: None,
+    }))
 }
 
 fn delete_claims_where(ctx: &ReducerContext, event_id: u64, pred: impl Fn(&Claim) -> bool) {
@@ -473,12 +611,9 @@ fn delete_item(ctx: &ReducerContext, item_id: u64) {
     ctx.db.menu_item().id().delete(item_id);
 }
 
+/// Removes a guest from an event. The person, their links and contacts stay.
 fn delete_guest(ctx: &ReducerContext, guest: &Guest, reassign_items_to: Identity) {
     delete_claims_where(ctx, guest.event_id, |c| c.claimant == Claimant::Guest(guest.id));
-    let links: Vec<u64> = ctx.db.guest_link().guest_id().filter(guest.id).map(|l| l.id).collect();
-    for id in links {
-        ctx.db.guest_link().id().delete(id);
-    }
     // Keep custom items the guest added (the food may still be wanted), owned by the host now.
     let items: Vec<MenuItem> = ctx
         .db
@@ -554,20 +689,71 @@ pub fn set_display_name(ctx: &ReducerContext, name: String) -> Result<(), String
     Ok(())
 }
 
-/// Links a phone number to the signed-in account. Gives co-host access to events
-/// where the owner added that number. Not verified by design.
+/// Links a phone number (person) to the signed-in account. Gives co-host access to events
+/// where the owner added that number, and lets the user act as that guest. Not verified by design.
 #[spacetimedb::reducer]
 pub fn claim_phone(ctx: &ReducerContext, phone: String) -> Result<(), String> {
     let acct = require_login(ctx)?;
     let phone = normalize_phone(&phone)?;
-    ctx.db.user_account().identity().update(UserAccount { phone, ..acct });
+    let person = find_or_create_person(ctx, &phone, &acct.display_name)?;
+    let claims = ctx.db.phone_claim();
+    if claims.identity().find(acct.identity).is_some() {
+        claims.identity().update(PhoneClaim { identity: acct.identity, person_id: person.id });
+    } else {
+        claims.insert(PhoneClaim { identity: acct.identity, person_id: person.id });
+    }
     Ok(())
 }
 
 #[spacetimedb::reducer]
 pub fn release_phone(ctx: &ReducerContext) -> Result<(), String> {
     let acct = require_login(ctx)?;
-    ctx.db.user_account().identity().update(UserAccount { phone: String::new(), ..acct });
+    ctx.db.phone_claim().identity().delete(acct.identity);
+    Ok(())
+}
+
+// ─── Contacts (hosts) ───────────────────────────────────────────────────────
+
+/// Adds a person to the caller's contacts, creating the person if the number is new.
+#[spacetimedb::reducer]
+pub fn add_contact(ctx: &ReducerContext, name: String, phone: String) -> Result<(), String> {
+    require_login(ctx)?;
+    let phone = normalize_phone(&phone)?;
+    let person = find_or_create_person(ctx, &phone, &name)?;
+    if has_contact(ctx, ctx.sender(), person.id) {
+        return Err(format!("{} is already in your contacts", person.name));
+    }
+    ensure_contact(ctx, person.id);
+    Ok(())
+}
+
+/// Renames a person in the caller's contacts. Names are shared, so this renames them everywhere.
+#[spacetimedb::reducer]
+pub fn rename_contact(ctx: &ReducerContext, person_id: u64, name: String) -> Result<(), String> {
+    require_login(ctx)?;
+    if !has_contact(ctx, ctx.sender(), person_id) {
+        return Err("That person isn't in your contacts".into());
+    }
+    let person = ctx.db.person().id().find(person_id).ok_or("Person not found")?;
+    rename_person(ctx, person, &name)?;
+    Ok(())
+}
+
+/// Removes a person from the caller's contacts. Guest lists are unaffected.
+#[spacetimedb::reducer]
+pub fn remove_contact(ctx: &ReducerContext, person_id: u64) -> Result<(), String> {
+    require_login(ctx)?;
+    let ids: Vec<u64> = ctx
+        .db
+        .contact()
+        .owner()
+        .filter(ctx.sender())
+        .filter(|c| c.person_id == person_id)
+        .map(|c| c.id)
+        .collect();
+    for id in ids {
+        ctx.db.contact().id().delete(id);
+    }
     Ok(())
 }
 
@@ -637,7 +823,7 @@ pub fn update_event(
     Ok(())
 }
 
-/// Owner only. Deletes the event and everything in it.
+/// Owner only. Deletes the event and everything in it (people and contacts stay).
 #[spacetimedb::reducer]
 pub fn delete_event(ctx: &ReducerContext, event_id: u64) -> Result<(), String> {
     let event = require_owner(ctx, event_id)?;
@@ -686,40 +872,56 @@ pub fn remove_cohost(ctx: &ReducerContext, cohost_id: u64) -> Result<(), String>
 
 // ─── Guest list (hosts) ─────────────────────────────────────────────────────
 
+/// Invite by name and phone. Reuses the person if the number is known (keeping their
+/// name) and adds them to the caller's contacts.
 #[spacetimedb::reducer]
 pub fn invite_guest(ctx: &ReducerContext, event_id: u64, name: String, phone: String) -> Result<(), String> {
     let event = require_manager(ctx, event_id)?;
-    let name = clean_text(&name, "Name", MAX_NAME, true)?;
     let phone = normalize_phone(&phone)?;
-    if find_guest_by_phone(ctx, event.id, &phone).is_some() {
-        return Err("That phone number is already on the guest list".into());
-    }
-    ctx.db.guest().insert(Guest {
-        id: 0,
-        event_id: event.id,
-        name,
-        phone,
-        status: RsvpStatus::Invited,
-        adults: 1,
-        kids: 0,
-        source: GuestSource::Invited,
-        created_at: ctx.timestamp,
-        responded_at: None,
-    });
+    let person = find_or_create_person(ctx, &phone, &name)?;
+    insert_invited_guest(ctx, event.id, person.id)?;
     Ok(())
 }
 
-/// Hosts edit a guest's name and phone number.
+/// Invite several people from the caller's contacts. People already on the list are skipped.
+#[spacetimedb::reducer]
+pub fn invite_contacts(ctx: &ReducerContext, event_id: u64, person_ids: Vec<u64>) -> Result<(), String> {
+    let event = require_manager(ctx, event_id)?;
+    if person_ids.len() > MAX_BATCH {
+        return Err(format!("Invite at most {MAX_BATCH} people at a time"));
+    }
+    for pid in person_ids {
+        if !has_contact(ctx, ctx.sender(), pid) {
+            return Err("You can only invite people from your contacts".into());
+        }
+        if find_guest(ctx, event.id, pid).is_none() {
+            insert_invited_guest(ctx, event.id, pid)?;
+        }
+    }
+    Ok(())
+}
+
+/// Hosts edit a guest's name and phone. The name is shared, so it changes everywhere.
+/// A new phone number points the guest at that number's person instead of changing the
+/// shared number, which other events and contact lists may use.
 #[spacetimedb::reducer]
 pub fn update_guest(ctx: &ReducerContext, guest_id: u64, name: String, phone: String) -> Result<(), String> {
     let guest = ctx.db.guest().id().find(guest_id).ok_or("Guest not found")?;
     require_manager(ctx, guest.event_id)?;
-    let name = clean_text(&name, "Name", MAX_NAME, true)?;
     let phone = normalize_phone(&phone)?;
-    if phone != guest.phone && find_guest_by_phone(ctx, guest.event_id, &phone).is_some() {
-        return Err("That phone number is already on the guest list".into());
-    }
-    ctx.db.guest().id().update(Guest { name, phone, ..guest });
+    let current = ctx.db.person().id().find(guest.person_id).ok_or("Person not found")?;
+    let person = if phone == current.phone {
+        current
+    } else {
+        let target = find_or_create_person(ctx, &phone, &name)?;
+        if find_guest(ctx, guest.event_id, target.id).is_some() {
+            return Err("That phone number is already on the guest list".into());
+        }
+        ctx.db.guest().id().update(Guest { person_id: target.id, ..guest });
+        ensure_contact(ctx, target.id);
+        target
+    };
+    rename_person(ctx, person, &name)?;
     Ok(())
 }
 
@@ -734,21 +936,45 @@ pub fn remove_guest(ctx: &ReducerContext, guest_id: u64) -> Result<(), String> {
 
 // ─── Guests (no login) ──────────────────────────────────────────────────────
 
-/// A guest opens the event link and enters their phone number. Links this
-/// connection to their guest entry; fails if the number is not on the list.
+/// A guest opens the event link and enters their phone number. Links this connection to
+/// that person; fails if the number is not on this event's guest list.
 #[spacetimedb::reducer]
 pub fn enter_event(ctx: &ReducerContext, code: String, phone: String) -> Result<(), String> {
     let event = find_event_by_code(ctx, &code)?;
     let phone = normalize_phone(&phone)?;
-    let guest = find_guest_by_phone(ctx, event.id, &phone).ok_or(match event.join_mode {
+    let not_listed = match event.join_mode {
         JoinMode::Open => "That number isn't on the guest list yet. Join the event to add yourself.",
         JoinMode::InviteOnly => "That number isn't on the guest list. Ask the host for an invite.",
-    })?;
-    link_identity(ctx, guest.id);
+    };
+    let person = ctx.db.person().phone().find(phone).ok_or(not_listed)?;
+    find_guest(ctx, event.id, person.id).ok_or(not_listed)?;
+    link_identity(ctx, person.id);
     Ok(())
 }
 
-/// Self-join an open event. Initial status must be Going or Maybe.
+/// Link this connection to the person with this phone number, if any. Powers the guest
+/// dashboard (every event they're in). Succeeds even if the number is unknown.
+#[spacetimedb::reducer]
+pub fn enter_phone(ctx: &ReducerContext, phone: String) -> Result<(), String> {
+    let phone = normalize_phone(&phone)?;
+    if let Some(person) = ctx.db.person().phone().find(phone) {
+        link_identity(ctx, person.id);
+    }
+    Ok(())
+}
+
+/// Forget every person linked to this connection ("not you?").
+#[spacetimedb::reducer]
+pub fn forget_phone(ctx: &ReducerContext) -> Result<(), String> {
+    let ids: Vec<u64> = ctx.db.person_link().identity().filter(ctx.sender()).map(|l| l.id).collect();
+    for id in ids {
+        ctx.db.person_link().id().delete(id);
+    }
+    Ok(())
+}
+
+/// Self-join an open event. Initial status must be Going or Maybe. A known number keeps
+/// its existing name.
 #[spacetimedb::reducer]
 pub fn join_event(
     ctx: &ReducerContext,
@@ -768,16 +994,15 @@ pub fn join_event(
         return Err("Choose Going or Maybe to join".into());
     }
     check_headcount(status, adults, kids)?;
-    let name = clean_text(&name, "Name", MAX_NAME, true)?;
     let phone = normalize_phone(&phone)?;
-    if find_guest_by_phone(ctx, event.id, &phone).is_some() {
+    let person = find_or_create_person(ctx, &phone, &name)?;
+    if find_guest(ctx, event.id, person.id).is_some() {
         return Err("That phone number is already on the guest list. Enter it to continue.".into());
     }
-    let guest = ctx.db.guest().insert(Guest {
+    ctx.db.guest().insert(Guest {
         id: 0,
         event_id: event.id,
-        name,
-        phone,
+        person_id: person.id,
         status,
         adults,
         kids,
@@ -785,46 +1010,16 @@ pub fn join_event(
         created_at: ctx.timestamp,
         responded_at: Some(ctx.timestamp),
     });
-    link_identity(ctx, guest.id);
+    link_identity(ctx, person.id);
     Ok(())
 }
 
-/// Forget this connection's link to a guest entry (e.g. "not you?").
+/// A guest (or host) changes the guest's shared name.
 #[spacetimedb::reducer]
-pub fn leave_guest_session(ctx: &ReducerContext, guest_id: u64) -> Result<(), String> {
-    let ids: Vec<u64> = ctx
-        .db
-        .guest_link()
-        .identity()
-        .filter(ctx.sender())
-        .filter(|l| l.guest_id == guest_id)
-        .map(|l| l.id)
-        .collect();
-    for id in ids {
-        ctx.db.guest_link().id().delete(id);
-    }
-    Ok(())
-}
-
-/// Link this connection to every guest entry with this phone number, across all events.
-/// Powers the guest dashboard. Succeeds even if the number is on no guest list.
-#[spacetimedb::reducer]
-pub fn enter_phone(ctx: &ReducerContext, phone: String) -> Result<(), String> {
-    let phone = normalize_phone(&phone)?;
-    let guest_ids: Vec<u64> = ctx.db.guest().phone().filter(&phone).map(|g| g.id).collect();
-    for id in guest_ids {
-        link_identity(ctx, id);
-    }
-    Ok(())
-}
-
-/// Forget every guest entry linked to this connection ("not you?").
-#[spacetimedb::reducer]
-pub fn forget_phone(ctx: &ReducerContext) -> Result<(), String> {
-    let ids: Vec<u64> = ctx.db.guest_link().identity().filter(ctx.sender()).map(|l| l.id).collect();
-    for id in ids {
-        ctx.db.guest_link().id().delete(id);
-    }
+pub fn set_guest_name(ctx: &ReducerContext, guest_id: u64, name: String) -> Result<(), String> {
+    let (guest, _) = require_guest(ctx, guest_id)?;
+    let person = ctx.db.person().id().find(guest.person_id).ok_or("Person not found")?;
+    rename_person(ctx, person, &name)?;
     Ok(())
 }
 
@@ -1017,7 +1212,7 @@ pub fn remove_claim(ctx: &ReducerContext, claim_id: u64) -> Result<(), String> {
     Ok(())
 }
 
-// ─── Views: anyone with the share code ──────────────────────────────────────
+// ─── View helpers ───────────────────────────────────────────────────────────
 
 fn event_for_code(ctx: &AnonymousViewContext, code: &str) -> Option<Event> {
     ctx.db.event().code().find(code.trim().to_lowercase())
@@ -1025,6 +1220,10 @@ fn event_for_code(ctx: &AnonymousViewContext, code: &str) -> Option<Event> {
 
 fn host_name(db: &LocalReadOnly, identity: Identity) -> String {
     db.user_account().identity().find(identity).map(|a| a.display_name).unwrap_or_else(|| "Host".into())
+}
+
+fn person_name(db: &LocalReadOnly, person_id: u64) -> String {
+    db.person().id().find(person_id).map(|p| p.name).unwrap_or_default()
 }
 
 fn public_event(db: &LocalReadOnly, e: Event) -> PublicEvent {
@@ -1043,6 +1242,35 @@ fn public_event(db: &LocalReadOnly, e: Event) -> PublicEvent {
     }
 }
 
+fn guest_detail(db: &LocalReadOnly, g: Guest) -> GuestDetail {
+    let (name, phone) = db.person().id().find(g.person_id).map(|p| (p.name, p.phone)).unwrap_or_default();
+    GuestDetail {
+        id: g.id,
+        event_id: g.event_id,
+        person_id: g.person_id,
+        name,
+        phone,
+        status: g.status,
+        adults: g.adults,
+        kids: g.kids,
+        source: g.source,
+        responded_at: g.responded_at,
+    }
+}
+
+/// People this caller acts as: entered phone numbers plus their claimed phone.
+fn my_person_ids(ctx: &ViewContext) -> Vec<u64> {
+    let mut ids: Vec<u64> = ctx.db.person_link().identity().filter(ctx.sender()).map(|l| l.person_id).collect();
+    if let Some(c) = ctx.db.phone_claim().identity().find(ctx.sender()) {
+        ids.push(c.person_id);
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+
+// ─── Views: anyone with the share code ──────────────────────────────────────
+
 #[spacetimedb::view(accessor = event_details, public)]
 fn event_details(ctx: &AnonymousViewContext, code: String) -> Option<PublicEvent> {
     event_for_code(ctx, &code).map(|e| public_event(&ctx.db, e))
@@ -1053,13 +1281,19 @@ fn event_hosts(ctx: &AnonymousViewContext, code: String) -> Vec<PublicHost> {
     let Some(e) = event_for_code(ctx, &code) else { return vec![] };
     let mut hosts = vec![PublicHost { event_id: e.id, identity: e.owner, name: host_name(&ctx.db, e.owner), is_owner: true }];
     for c in ctx.db.cohost().event_id().filter(e.id) {
-        let accounts: Vec<UserAccount> = match c.kind {
-            ContactKind::Email => ctx.db.user_account().email().filter(&c.contact).collect(),
-            ContactKind::Phone => ctx.db.user_account().phone().filter(&c.contact).collect(),
+        let identities: Vec<Identity> = match c.kind {
+            ContactKind::Email => ctx.db.user_account().email().filter(&c.contact).map(|a| a.identity).collect(),
+            ContactKind::Phone => match ctx.db.person().phone().find(c.contact.clone()) {
+                Some(p) => ctx.db.phone_claim().person_id().filter(p.id).map(|pc| pc.identity).collect(),
+                None => vec![],
+            },
         };
-        for a in accounts {
-            if !hosts.iter().any(|h| h.identity == a.identity) {
-                hosts.push(PublicHost { event_id: e.id, identity: a.identity, name: a.display_name, is_owner: false });
+        for identity in identities {
+            if hosts.iter().any(|h| h.identity == identity) {
+                continue;
+            }
+            if let Some(a) = ctx.db.user_account().identity().find(identity) {
+                hosts.push(PublicHost { event_id: e.id, identity, name: a.display_name, is_owner: false });
             }
         }
     }
@@ -1074,9 +1308,10 @@ fn event_guests(ctx: &AnonymousViewContext, code: String) -> Vec<PublicGuest> {
         .event_id()
         .filter(e.id)
         .map(|g| PublicGuest {
+            name: person_name(&ctx.db, g.person_id),
             id: g.id,
             event_id: g.event_id,
-            name: g.name,
+            person_id: g.person_id,
             status: g.status,
             adults: g.adults,
             kids: g.kids,
@@ -1101,7 +1336,9 @@ fn event_claims(ctx: &AnonymousViewContext, code: String) -> Vec<PublicClaim> {
         .map(|c| PublicClaim {
             claimant_name: match c.claimant {
                 Claimant::Host(id) => host_name(&ctx.db, id),
-                Claimant::Guest(gid) => ctx.db.guest().id().find(gid).map(|g| g.name).unwrap_or_default(),
+                Claimant::Guest(gid) => {
+                    ctx.db.guest().id().find(gid).map(|g| person_name(&ctx.db, g.person_id)).unwrap_or_default()
+                }
             },
             id: c.id,
             item_id: c.item_id,
@@ -1115,41 +1352,56 @@ fn event_claims(ctx: &AnonymousViewContext, code: String) -> Vec<PublicClaim> {
 // ─── Views: per caller ──────────────────────────────────────────────────────
 
 #[spacetimedb::view(accessor = my_account, public)]
-fn my_account(ctx: &ViewContext) -> Option<UserAccount> {
-    ctx.db.user_account().identity().find(ctx.sender())
+fn my_account(ctx: &ViewContext) -> Option<MyAccount> {
+    let a = ctx.db.user_account().identity().find(ctx.sender())?;
+    Some(MyAccount { phone: claimed_phone(&ctx.db, a.identity), identity: a.identity, display_name: a.display_name, email: a.email })
 }
 
-/// Guest entries this connection entered a phone number for (includes their own phone).
+/// Guest entries for the people this caller acts as (includes their own phone).
 #[spacetimedb::view(accessor = my_guest_entries, public)]
-fn my_guest_entries(ctx: &ViewContext) -> Vec<Guest> {
-    ctx.db
-        .guest_link()
-        .identity()
-        .filter(ctx.sender())
-        .filter_map(|l| ctx.db.guest().id().find(l.guest_id))
+fn my_guest_entries(ctx: &ViewContext) -> Vec<GuestDetail> {
+    my_person_ids(ctx)
+        .into_iter()
+        .flat_map(|pid| ctx.db.guest().person_id().filter(pid).collect::<Vec<_>>())
+        .map(|g| guest_detail(&ctx.db, g))
         .collect()
 }
 
-/// Events this connection is a guest in (via `enter_event` / `enter_phone`). Guest dashboard.
+/// Events this caller is a guest in. Guest dashboard.
 #[spacetimedb::view(accessor = my_guest_events, public)]
 fn my_guest_events(ctx: &ViewContext) -> Vec<PublicEvent> {
     let mut events: Vec<PublicEvent> = Vec::new();
-    for l in ctx.db.guest_link().identity().filter(ctx.sender()) {
-        let Some(g) = ctx.db.guest().id().find(l.guest_id) else { continue };
-        if events.iter().any(|e| e.id == g.event_id) {
-            continue;
-        }
-        if let Some(e) = ctx.db.event().id().find(g.event_id) {
-            events.push(public_event(&ctx.db, e));
+    for pid in my_person_ids(ctx) {
+        for g in ctx.db.guest().person_id().filter(pid) {
+            if events.iter().any(|e| e.id == g.event_id) {
+                continue;
+            }
+            if let Some(e) = ctx.db.event().id().find(g.event_id) {
+                events.push(public_event(&ctx.db, e));
+            }
         }
     }
     events
 }
 
+/// The caller's contact list.
+#[spacetimedb::view(accessor = my_contacts, public)]
+fn my_contacts(ctx: &ViewContext) -> Vec<ContactDetail> {
+    ctx.db
+        .contact()
+        .owner()
+        .filter(ctx.sender())
+        .filter_map(|c| {
+            ctx.db.person().id().find(c.person_id).map(|p| ContactDetail { id: c.id, person_id: p.id, name: p.name, phone: p.phone })
+        })
+        .collect()
+}
+
 fn managed_event_list(ctx: &ViewContext) -> Vec<Event> {
     let Some(acct) = ctx.db.user_account().identity().find(ctx.sender()) else { return vec![] };
+    let phone = claimed_phone(&ctx.db, acct.identity);
     let mut events: Vec<Event> = ctx.db.event().owner().filter(acct.identity).collect();
-    for contact in [&acct.email, &acct.phone] {
+    for contact in [&acct.email, &phone] {
         if contact.is_empty() {
             continue;
         }
@@ -1170,10 +1422,14 @@ fn managed_events(ctx: &ViewContext) -> Vec<Event> {
     managed_event_list(ctx)
 }
 
-/// Full guest rows, including phone numbers, for events the caller manages.
+/// Guests with names and phone numbers for events the caller manages.
 #[spacetimedb::view(accessor = managed_guests, public)]
-fn managed_guests(ctx: &ViewContext) -> Vec<Guest> {
-    managed_event_list(ctx).into_iter().flat_map(|e| ctx.db.guest().event_id().filter(e.id)).collect()
+fn managed_guests(ctx: &ViewContext) -> Vec<GuestDetail> {
+    managed_event_list(ctx)
+        .into_iter()
+        .flat_map(|e| ctx.db.guest().event_id().filter(e.id).collect::<Vec<_>>())
+        .map(|g| guest_detail(&ctx.db, g))
+        .collect()
 }
 
 #[spacetimedb::view(accessor = managed_cohosts, public)]

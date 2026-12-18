@@ -438,3 +438,19 @@ button, input, select, textarea { font: inherit; color: inherit; }
   .item-fields { grid-template-columns: auto 1fr 160px; }
   .item-fields select { grid-column: auto; }
 }
+
+/* ─── Contacts ───────────────────────────────────────────────────────────── */
+.search-input {
+  width: 100%; min-height: 44px; margin-top: 8px; padding: 10px 12px;
+  border: 1px solid var(--border); border-radius: 10px; background: var(--surface); font-size: 16px;
+}
+.search-input:focus { outline: 2px solid var(--primary); outline-offset: -1px; border-color: transparent; }
+.pick-list { list-style: none; margin: 8px 0; padding: 0; max-height: 50vh; overflow-y: auto; }
+.pick-row { display: flex; align-items: center; gap: 12px; padding: 10px 2px; border-bottom: 1px solid var(--border); cursor: pointer; }
+.pick-row input { width: 20px; height: 20px; accent-color: var(--primary); flex: none; }
+.pick-main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+.pick-name { font-weight: 600; overflow-wrap: anywhere; }
+.contact-list { list-style: none; margin: 8px 0 0; padding: 0; }
+.contact-list li { display: flex; align-items: center; gap: 2px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+.contact-list li:last-child { border-bottom: none; }
+.inline-icon { width: 28px; height: 28px; vertical-align: middle; margin-left: 2px; }

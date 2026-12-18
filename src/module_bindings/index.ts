@@ -35,6 +35,7 @@ import {
 
 // Import all reducer arg schemas
 import AddCohostReducer from "./add_cohost_reducer";
+import AddContactReducer from "./add_contact_reducer";
 import AddCustomItemReducer from "./add_custom_item_reducer";
 import AddMenuItemReducer from "./add_menu_item_reducer";
 import ClaimPhoneReducer from "./claim_phone_reducer";
@@ -44,16 +45,19 @@ import DeleteMenuItemReducer from "./delete_menu_item_reducer";
 import EnterEventReducer from "./enter_event_reducer";
 import EnterPhoneReducer from "./enter_phone_reducer";
 import ForgetPhoneReducer from "./forget_phone_reducer";
+import InviteContactsReducer from "./invite_contacts_reducer";
 import InviteGuestReducer from "./invite_guest_reducer";
 import JoinEventReducer from "./join_event_reducer";
-import LeaveGuestSessionReducer from "./leave_guest_session_reducer";
 import ReleasePhoneReducer from "./release_phone_reducer";
 import RemoveClaimReducer from "./remove_claim_reducer";
 import RemoveCohostReducer from "./remove_cohost_reducer";
+import RemoveContactReducer from "./remove_contact_reducer";
 import RemoveGuestReducer from "./remove_guest_reducer";
+import RenameContactReducer from "./rename_contact_reducer";
 import RsvpReducer from "./rsvp_reducer";
 import SetClaimReducer from "./set_claim_reducer";
 import SetDisplayNameReducer from "./set_display_name_reducer";
+import SetGuestNameReducer from "./set_guest_name_reducer";
 import UpdateEventReducer from "./update_event_reducer";
 import UpdateGuestReducer from "./update_guest_reducer";
 import UpdateMenuItemReducer from "./update_menu_item_reducer";
@@ -70,6 +74,7 @@ import ManagedCohostsRow from "./managed_cohosts_table";
 import ManagedEventsRow from "./managed_events_table";
 import ManagedGuestsRow from "./managed_guests_table";
 import MyAccountRow from "./my_account_table";
+import MyContactsRow from "./my_contacts_table";
 import MyGuestEntriesRow from "./my_guest_entries_table";
 import MyGuestEventsRow from "./my_guest_events_table";
 
@@ -140,6 +145,13 @@ const tablesSchema = __schema({
     constraints: [
     ],
   }, MyAccountRow),
+  myContacts: __table({
+    name: 'my_contacts',
+    indexes: [
+    ],
+    constraints: [
+    ],
+  }, MyContactsRow),
   myGuestEntries: __table({
     name: 'my_guest_entries',
     indexes: [
@@ -159,6 +171,7 @@ const tablesSchema = __schema({
 /** The schema information for all reducers in this module. This is defined the same way as the reducers would have been defined in the server, except the body of the reducer is omitted in code generation. */
 const reducersSchema = __reducers(
   __reducerSchema("add_cohost", AddCohostReducer),
+  __reducerSchema("add_contact", AddContactReducer),
   __reducerSchema("add_custom_item", AddCustomItemReducer),
   __reducerSchema("add_menu_item", AddMenuItemReducer),
   __reducerSchema("claim_phone", ClaimPhoneReducer),
@@ -168,16 +181,19 @@ const reducersSchema = __reducers(
   __reducerSchema("enter_event", EnterEventReducer),
   __reducerSchema("enter_phone", EnterPhoneReducer),
   __reducerSchema("forget_phone", ForgetPhoneReducer),
+  __reducerSchema("invite_contacts", InviteContactsReducer),
   __reducerSchema("invite_guest", InviteGuestReducer),
   __reducerSchema("join_event", JoinEventReducer),
-  __reducerSchema("leave_guest_session", LeaveGuestSessionReducer),
   __reducerSchema("release_phone", ReleasePhoneReducer),
   __reducerSchema("remove_claim", RemoveClaimReducer),
   __reducerSchema("remove_cohost", RemoveCohostReducer),
+  __reducerSchema("remove_contact", RemoveContactReducer),
   __reducerSchema("remove_guest", RemoveGuestReducer),
+  __reducerSchema("rename_contact", RenameContactReducer),
   __reducerSchema("rsvp", RsvpReducer),
   __reducerSchema("set_claim", SetClaimReducer),
   __reducerSchema("set_display_name", SetDisplayNameReducer),
+  __reducerSchema("set_guest_name", SetGuestNameReducer),
   __reducerSchema("update_event", UpdateEventReducer),
   __reducerSchema("update_guest", UpdateGuestReducer),
   __reducerSchema("update_menu_item", UpdateMenuItemReducer),
@@ -207,6 +223,8 @@ type __SchemaWithTableAccessorAliases = Omit<typeof tablesSchema.schemaType, "ta
     readonly "managed_guests": Omit<typeof tablesSchema.schemaType.tables["managedGuests"], "accessorName"> & { readonly accessorName: "managed_guests" };
     /** @deprecated Use `myAccount` instead. This alias will be removed in the next major version. */
     readonly "my_account": Omit<typeof tablesSchema.schemaType.tables["myAccount"], "accessorName"> & { readonly accessorName: "my_account" };
+    /** @deprecated Use `myContacts` instead. This alias will be removed in the next major version. */
+    readonly "my_contacts": Omit<typeof tablesSchema.schemaType.tables["myContacts"], "accessorName"> & { readonly accessorName: "my_contacts" };
     /** @deprecated Use `myGuestEntries` instead. This alias will be removed in the next major version. */
     readonly "my_guest_entries": Omit<typeof tablesSchema.schemaType.tables["myGuestEntries"], "accessorName"> & { readonly accessorName: "my_guest_entries" };
     /** @deprecated Use `myGuestEvents` instead. This alias will be removed in the next major version. */
@@ -239,6 +257,7 @@ const tableAccessorAliases = {
   "managed_events": "managedEvents",
   "managed_guests": "managedGuests",
   "my_account": "myAccount",
+  "my_contacts": "myContacts",
   "my_guest_entries": "myGuestEntries",
   "my_guest_events": "myGuestEvents",
 } as const;
@@ -281,6 +300,8 @@ export type Tables = __TablesBase & {
   readonly "managed_guests": __TablesBase["managedGuests"];
   /** @deprecated Use `myAccount` instead. This alias will be removed in the next major version. */
   readonly "my_account": __TablesBase["myAccount"];
+  /** @deprecated Use `myContacts` instead. This alias will be removed in the next major version. */
+  readonly "my_contacts": __TablesBase["myContacts"];
   /** @deprecated Use `myGuestEntries` instead. This alias will be removed in the next major version. */
   readonly "my_guest_entries": __TablesBase["myGuestEntries"];
   /** @deprecated Use `myGuestEvents` instead. This alias will be removed in the next major version. */

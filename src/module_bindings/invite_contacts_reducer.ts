@@ -11,5 +11,6 @@ import {
 } from "spacetimedb";
 
 export default {
-  guestId: __t.u64(),
+  eventId: __t.u64(),
+  personIds: __t.array(__t.u64()),
 };

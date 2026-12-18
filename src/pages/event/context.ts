@@ -1,6 +1,6 @@
 import type { Identity } from 'spacetimedb';
 import type { DbConnection } from '../../module_bindings';
-import type { Claimant, Cohost, Guest, MenuItem, PublicClaim, PublicEvent, PublicGuest, PublicHost } from '../../module_bindings/types';
+import type { Claimant, Cohost, ContactDetail, GuestDetail, MenuItem, PublicClaim, PublicEvent, PublicGuest, PublicHost } from '../../module_bindings/types';
 
 /** Everything the event page's tabs need, resolved once in EventPage. */
 export interface EventCtx {
@@ -12,13 +12,15 @@ export interface EventCtx {
   items: MenuItem[];
   claims: PublicClaim[];
   /** This browser's guest entry for the event, if any. */
-  myGuest?: Guest;
+  myGuest?: GuestDetail;
   /** Owner or co-host. */
   manager: boolean;
   owner: boolean;
   archived: boolean;
   /** Guests with phone numbers (managers only). */
-  fullGuests: Guest[];
+  fullGuests: GuestDetail[];
+  /** The signed-in user's contact list. */
+  contacts: readonly ContactDetail[];
   /** Co-host grants (managers only). */
   cohosts: Cohost[];
   /** Who the caller claims items as, if anyone. */

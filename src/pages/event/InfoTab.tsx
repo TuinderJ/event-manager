@@ -1,13 +1,13 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import type { Guest, PublicGuest } from '../../module_bindings/types';
+import type { GuestDetail, PublicGuest } from '../../module_bindings/types';
 import { Modal } from '../../components/Modal';
 import { StatusPicker } from '../../components/StatusPicker';
 import { Stepper } from '../../components/Stepper';
-import { CalendarIcon, ClockIcon, PencilIcon, PinIcon, PlusIcon, ShareIcon, XIcon } from '../../components/Icons';
+import { CalendarIcon, ClockIcon, MessageIcon, PencilIcon, PinIcon, PlusIcon, ShareIcon, XIcon } from '../../components/Icons';
 import { useToast } from '../../lib/toast';
 import { navigate } from '../../lib/router';
 import {
-  STATUS, downloadIcs, errMsg, formatPhone, formatPhoneInput, formatWhen, inviteUrl, mapsUrl, normalizePhone, plural, type StatusTag,
+  STATUS, downloadIcs, errMsg, formatPhone, formatPhoneInput, formatWhen, inviteMessage, inviteUrl, mapsUrl, normalizePhone, plural, smsUrl, type StatusTag,
 } from '../../lib/format';
 import { EventForm } from './EventForm';
 import type { EventCtx } from './context';
@@ -254,7 +254,7 @@ function CohostModal({ ctx, onClose }: { ctx: EventCtx; onClose: () => void }) {
 function GuestList({ ctx }: { ctx: EventCtx }) {
   const [adding, setAdding] = useState(false);
   const [expanded, setExpanded] = useState<bigint | null>(null);
-  const [editing, setEditing] = useState<Guest | null>(null);
+  const [editing, setEditing] = useState<GuestDetail | null>(null);
   const me = ctx.myGuest;
   const others = ctx.guests
     .filter(g => g.id !== me?.id)
@@ -287,7 +287,7 @@ function GuestList({ ctx }: { ctx: EventCtx }) {
         ))}
         {!me && others.length === 0 && <li className="muted empty">No guests yet.</li>}
       </ul>
-      {adding && <GuestModal ctx={ctx} onClose={() => setAdding(false)} />}
+      {adding && <AddGuestModal ctx={ctx} onClose={() => setAdding(false)} />}
       {editing && <GuestModal ctx={ctx} guest={editing} onClose={() => setEditing(null)} />}
     </section>
   );
@@ -344,15 +344,26 @@ function Headcount({ value, onChange, disabled }: {
   );
 }
 
-function MyGuestRow({ ctx, guest }: { ctx: EventCtx; guest: Guest }) {
+function MyGuestRow({ ctx, guest }: { ctx: EventCtx; guest: GuestDetail }) {
   const { local, pending, save } = useRsvp(ctx, guest);
+  const [renaming, setRenaming] = useState(false);
   const attending = local.status === 'Going' || local.status === 'Maybe';
   return (
     <li className="guest-row guest-row-me">
       <div className="guest-main">
-        <span className="guest-name">{guest.name} <span className="you-tag">You</span></span>
+        <span className="guest-name">
+          <span>
+            {guest.name} <span className="you-tag">You</span>
+            {!ctx.archived && (
+              <button type="button" className="icon-btn inline-icon" aria-label="Change your name" onClick={() => setRenaming(true)}>
+                <PencilIcon width={14} height={14} />
+              </button>
+            )}
+          </span>
+        </span>
         <button type="button" className="link-btn small" onClick={ctx.forgetMe}>Not you?</button>
       </div>
+      {renaming && <RenameSelfModal ctx={ctx} guest={guest} onClose={() => setRenaming(false)} />}
       <StatusPicker
         options={['Going', 'Maybe', 'Declined']}
         value={local.status === 'Invited' ? null : local.status}
@@ -378,7 +389,9 @@ function GuestRow({ ctx, guest, expanded, onToggle, onEdit }: {
   onEdit: () => void;
 }) {
   const { local, setLocal, pending, save } = useRsvp(ctx, guest);
+  const toast = useToast();
   const interactive = ctx.manager && !ctx.archived;
+  const phone = ctx.fullGuests.find(f => f.id === guest.id)?.phone;
   const hc = headcountText(guest);
   const status = STATUS[guest.status.tag];
   const attending = local.status === 'Going' || local.status === 'Maybe';
@@ -398,6 +411,23 @@ function GuestRow({ ctx, guest, expanded, onToggle, onEdit }: {
         </span>
         <span className="guest-side">
           <span className={`pill status-pill-${status.cls}`}>{status.pill}</span>
+          {interactive && phone && (
+            <a
+              className="icon-btn"
+              href={smsUrl(phone, inviteMessage(guest.name, ctx.event))}
+              aria-label={`Send invite to ${guest.name}`}
+              title="Send invite"
+              onClick={e => {
+                e.stopPropagation();
+                // Computers usually can't send texts: also copy the message so it can be pasted.
+                if (!window.matchMedia('(pointer: coarse)').matches) {
+                  void navigator.clipboard?.writeText(inviteMessage(guest.name, ctx.event)).then(() => toast('Invite message copied', 'info'));
+                }
+              }}
+            >
+              <MessageIcon width={16} height={16} />
+            </a>
+          )}
           {interactive && (
             <button type="button" className="icon-btn" aria-label={`Edit ${guest.name}`} onClick={e => { e.stopPropagation(); onEdit(); }}>
               <PencilIcon width={16} height={16} />
@@ -427,7 +457,7 @@ function GuestRow({ ctx, guest, expanded, onToggle, onEdit }: {
   );
 }
 
-function GuestModal({ ctx, guest, onClose }: { ctx: EventCtx; guest?: Guest; onClose: () => void }) {
+function GuestModal({ ctx, guest, onClose, onBack }: { ctx: EventCtx; guest?: GuestDetail; onClose: () => void; onBack?: () => void }) {
   const toast = useToast();
   const [name, setName] = useState(guest?.name ?? '');
   const [phone, setPhone] = useState(guest ? formatPhone(guest.phone) : '');
@@ -469,17 +499,129 @@ function GuestModal({ ctx, guest, onClose }: { ctx: EventCtx; guest?: Guest; onC
           <span>Name</span>
           <input value={name} onChange={e => setName(e.target.value)} maxLength={100} autoFocus={!guest} />
         </label>
+        {guest && <p className="muted small">Name changes show everywhere {guest.name} is invited.</p>}
         <label className="field">
           <span>Phone number</span>
           <input inputMode="tel" placeholder="(555) 234-5678" value={phone} onChange={e => setPhone(formatPhoneInput(e.target.value))} />
         </label>
+        {!guest && <p className="muted small">They'll be added to your contacts too.</p>}
         {err && <p className="notice notice-error">{err}</p>}
         <div className="btn-row">
-          <button type="button" className="btn btn-ghost" onClick={onClose}>Cancel</button>
+          <button type="button" className="btn btn-ghost" onClick={onBack ?? onClose}>{onBack ? 'Back' : 'Cancel'}</button>
           <button className="btn" disabled={busy}>{guest ? 'Save' : 'Add guest'}</button>
         </div>
         {guest && <button type="button" className="btn btn-danger btn-block delete-btn" onClick={remove}>Remove guest</button>}
       </form>
+    </Modal>
+  );
+}
+
+function RenameSelfModal({ ctx, guest, onClose }: { ctx: EventCtx; guest: GuestDetail; onClose: () => void }) {
+  const [name, setName] = useState(guest.name);
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!name.trim()) return setErr('Enter your name');
+    setBusy(true);
+    try {
+      await ctx.conn.reducers.setGuestName({ guestId: guest.id, name });
+      onClose();
+    } catch (ex) {
+      setErr(errMsg(ex));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal title="Your name" onClose={onClose}>
+      <form onSubmit={submit}>
+        <label className="field">
+          <span>Name</span>
+          <input value={name} onChange={e => setName(e.target.value)} maxLength={100} autoFocus autoComplete="name" />
+        </label>
+        <p className="muted small">This is how you appear on every event you're invited to.</p>
+        {err && <p className="notice notice-error">{err}</p>}
+        <div className="btn-row">
+          <button type="button" className="btn btn-ghost" onClick={onClose}>Cancel</button>
+          <button className="btn" disabled={busy}>Save</button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+/** Add guests from the host's contacts (several at once) or as a new person. */
+function AddGuestModal({ ctx, onClose }: { ctx: EventCtx; onClose: () => void }) {
+  const onList = new Set(ctx.guests.map(g => g.personId));
+  const available = ctx.contacts.filter(c => !onList.has(c.personId));
+  const [mode, setMode] = useState<'contacts' | 'new'>(available.length > 0 ? 'contacts' : 'new');
+  const [query, setQuery] = useState('');
+  const [picked, setPicked] = useState<Set<bigint>>(new Set());
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  if (mode === 'new') {
+    return <GuestModal ctx={ctx} onClose={onClose} onBack={available.length > 0 ? () => setMode('contacts') : undefined} />;
+  }
+
+  const q = query.trim().toLowerCase();
+  const digits = q.replace(/\D/g, '');
+  const shown = [...available]
+    .filter(c => !q || c.name.toLowerCase().includes(q) || (digits.length > 0 && c.phone.includes(digits)))
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+  const toggle = (id: bigint) => {
+    const next = new Set(picked);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setPicked(next);
+  };
+
+  const submit = async () => {
+    setBusy(true);
+    setErr('');
+    try {
+      await ctx.conn.reducers.inviteContacts({ eventId: ctx.event.id, personIds: [...picked] });
+      onClose();
+    } catch (ex) {
+      setErr(errMsg(ex));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal title="Add guests" onClose={onClose}>
+      <input
+        className="search-input"
+        type="search"
+        placeholder="Search your contacts"
+        value={query}
+        onChange={e => setQuery(e.target.value)}
+        aria-label="Search your contacts"
+      />
+      <ul className="pick-list">
+        {shown.map(c => (
+          <li key={String(c.personId)}>
+            <label className="pick-row">
+              <input type="checkbox" checked={picked.has(c.personId)} onChange={() => toggle(c.personId)} />
+              <span className="pick-main">
+                <span className="pick-name">{c.name}</span>
+                <span className="muted small">{formatPhone(c.phone)}</span>
+              </span>
+            </label>
+          </li>
+        ))}
+        {shown.length === 0 && <li className="muted small empty">No matching contacts.</li>}
+      </ul>
+      <button type="button" className="link-btn" onClick={() => setMode('new')}>+ Someone new</button>
+      {err && <p className="notice notice-error">{err}</p>}
+      <div className="btn-row">
+        <button type="button" className="btn btn-ghost" onClick={onClose}>Cancel</button>
+        <button type="button" className="btn" disabled={busy || picked.size === 0} onClick={submit}>
+          {picked.size > 1 ? `Invite ${picked.size}` : 'Invite'}
+        </button>
+      </div>
     </Modal>
   );
 }

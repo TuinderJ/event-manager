@@ -18,6 +18,7 @@ import {
 export default __t.row({
   id: __t.u64(),
   eventId: __t.u64().name("event_id"),
+  personId: __t.u64().name("person_id"),
   name: __t.string(),
   get status() {
     return RsvpStatus;

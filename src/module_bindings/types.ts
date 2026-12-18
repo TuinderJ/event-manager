@@ -47,6 +47,22 @@ export const Cohost = __t.object("Cohost", {
 });
 export type Cohost = __Infer<typeof Cohost>;
 
+export const Contact = __t.object("Contact", {
+  id: __t.u64(),
+  owner: __t.identity(),
+  personId: __t.u64(),
+  createdAt: __t.timestamp(),
+});
+export type Contact = __Infer<typeof Contact>;
+
+export const ContactDetail = __t.object("ContactDetail", {
+  id: __t.u64(),
+  personId: __t.u64(),
+  name: __t.string(),
+  phone: __t.string(),
+});
+export type ContactDetail = __Infer<typeof ContactDetail>;
+
 // The tagged union or sum type for the algebraic type `ContactKind`.
 export const ContactKind = __t.enum("ContactKind", {
   Email: __t.unit(),
@@ -76,8 +92,7 @@ export type Event = __Infer<typeof Event>;
 export const Guest = __t.object("Guest", {
   id: __t.u64(),
   eventId: __t.u64(),
-  name: __t.string(),
-  phone: __t.string(),
+  personId: __t.u64(),
   get status() {
     return RsvpStatus;
   },
@@ -91,12 +106,23 @@ export const Guest = __t.object("Guest", {
 });
 export type Guest = __Infer<typeof Guest>;
 
-export const GuestLink = __t.object("GuestLink", {
+export const GuestDetail = __t.object("GuestDetail", {
   id: __t.u64(),
-  identity: __t.identity(),
-  guestId: __t.u64(),
+  eventId: __t.u64(),
+  personId: __t.u64(),
+  name: __t.string(),
+  phone: __t.string(),
+  get status() {
+    return RsvpStatus;
+  },
+  adults: __t.u32(),
+  kids: __t.u32(),
+  get source() {
+    return GuestSource;
+  },
+  respondedAt: __t.option(__t.timestamp()),
 });
-export type GuestLink = __Infer<typeof GuestLink>;
+export type GuestDetail = __Infer<typeof GuestDetail>;
 
 // The tagged union or sum type for the algebraic type `GuestSource`.
 export const GuestSource = __t.enum("GuestSource", {
@@ -136,6 +162,35 @@ export const MenuItem = __t.object("MenuItem", {
 });
 export type MenuItem = __Infer<typeof MenuItem>;
 
+export const MyAccount = __t.object("MyAccount", {
+  identity: __t.identity(),
+  displayName: __t.string(),
+  email: __t.string(),
+  phone: __t.string(),
+});
+export type MyAccount = __Infer<typeof MyAccount>;
+
+export const Person = __t.object("Person", {
+  id: __t.u64(),
+  phone: __t.string(),
+  name: __t.string(),
+  createdAt: __t.timestamp(),
+});
+export type Person = __Infer<typeof Person>;
+
+export const PersonLink = __t.object("PersonLink", {
+  id: __t.u64(),
+  identity: __t.identity(),
+  personId: __t.u64(),
+});
+export type PersonLink = __Infer<typeof PersonLink>;
+
+export const PhoneClaim = __t.object("PhoneClaim", {
+  identity: __t.identity(),
+  personId: __t.u64(),
+});
+export type PhoneClaim = __Infer<typeof PhoneClaim>;
+
 export const PublicClaim = __t.object("PublicClaim", {
   id: __t.u64(),
   itemId: __t.u64(),
@@ -168,6 +223,7 @@ export type PublicEvent = __Infer<typeof PublicEvent>;
 export const PublicGuest = __t.object("PublicGuest", {
   id: __t.u64(),
   eventId: __t.u64(),
+  personId: __t.u64(),
   name: __t.string(),
   get status() {
     return RsvpStatus;
@@ -201,7 +257,6 @@ export const UserAccount = __t.object("UserAccount", {
   identity: __t.identity(),
   displayName: __t.string(),
   email: __t.string(),
-  phone: __t.string(),
   createdAt: __t.timestamp(),
   lastLoginAt: __t.timestamp(),
 });

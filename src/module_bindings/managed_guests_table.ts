@@ -18,6 +18,7 @@ import {
 export default __t.row({
   id: __t.u64(),
   eventId: __t.u64().name("event_id"),
+  personId: __t.u64().name("person_id"),
   name: __t.string(),
   phone: __t.string(),
   get status() {
@@ -28,6 +29,5 @@ export default __t.row({
   get source() {
     return GuestSource;
   },
-  createdAt: __t.timestamp().name("created_at"),
   respondedAt: __t.option(__t.timestamp()).name("responded_at"),
 });

@@ -15,6 +15,4 @@ export default __t.row({
   displayName: __t.string().name("display_name"),
   email: __t.string(),
   phone: __t.string(),
-  createdAt: __t.timestamp().name("created_at"),
-  lastLoginAt: __t.timestamp().name("last_login_at"),
 });

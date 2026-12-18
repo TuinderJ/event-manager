@@ -94,6 +94,21 @@ export const browserTimeZone = () => Intl.DateTimeFormat().resolvedOptions().tim
 
 // ─── Calendar, maps, sharing ────────────────────────────────────────────────
 
+/** "Hi Ann! You're invited to … RSVP and see the menu here: <link>" */
+export function inviteMessage(guestName: string, ev: PublicEvent): string {
+  const first = guestName.trim().split(/\s+/)[0] || guestName;
+  const when = new Intl.DateTimeFormat('en-US', {
+    weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: safeZone(ev.timeZone), timeZoneName: 'short',
+  }).format(ev.startsAt.toDate());
+  return `Hi ${first}! You're invited to ${ev.title} on ${when}. RSVP and see what's on the menu here: ${inviteUrl(ev.code)}`;
+}
+
+/** sms: link that opens the texting app with the number and message filled in. */
+export function smsUrl(phone: string, body: string): string {
+  const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  return `sms:${phone}${ios ? '&' : '?'}body=${encodeURIComponent(body)}`;
+}
+
 export const inviteUrl = (code: string) => `${window.location.origin}/event/${code}`;
 
 export function mapsUrl(location: string): string {

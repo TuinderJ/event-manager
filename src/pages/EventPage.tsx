@@ -94,6 +94,7 @@ export function EventPage({ code }: { code: string }) {
     archived: isArchived(event.startsAt),
     fullGuests: me.managedGuests.filter(g => g.eventId === event.id),
     cohosts: me.managedCohosts.filter(c => c.eventId === event.id),
+    contacts: me.contacts,
     claimant,
     asGuest: manager ? undefined : myGuest?.id,
     forgetMe: () => {

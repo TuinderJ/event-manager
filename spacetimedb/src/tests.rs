@@ -260,3 +260,101 @@ fn hosts_are_public_and_phone_links_all_events() {
     let hosts = event_hosts(&tc.anonymous_view_context(), e1.code.clone());
     assert_eq!(hosts.iter().map(|h| (h.name.as_str(), h.is_owner)).collect::<Vec<_>>(), vec![("owner", true), ("Cory", false)]);
 }
+
+fn person_count(tc: &TestContext) -> u64 {
+    tc.with_reducer_tx(TestAuth::internal(), |ctx| Ok::<_, String>(ctx.db.person().count())).unwrap()
+}
+
+#[test]
+fn a_person_is_stored_once_across_events_and_renames_everywhere() {
+    let tc = TestContext::new().unwrap();
+    let e1 = setup(&tc, JoinMode::InviteOnly);
+    let e2 = setup(&tc, JoinMode::Open);
+    let g1 = invite(&tc, &e1, "Ann", "555-234-5678");
+    invite(&tc, &e2, "Annie", "(555) 234-5678"); // known number keeps its name
+    assert_eq!(person_count(&tc), 1);
+    assert_eq!(event_guests(&tc.anonymous_view_context(), e2.code.clone())[0].name, "Ann");
+
+    // Ann renames herself from one event; both events show it.
+    call(&tc, anon("a"), |ctx| enter_event(ctx, e1.code.clone(), "5552345678".into())).unwrap();
+    call(&tc, anon("a"), |ctx| set_guest_name(ctx, g1, "Ann Lee".into())).unwrap();
+    assert_eq!(event_guests(&tc.anonymous_view_context(), e2.code.clone())[0].name, "Ann Lee");
+
+    // Self-joining with a known number reuses the person.
+    let e3 = setup(&tc, JoinMode::Open);
+    call(&tc, anon("z"), |ctx| {
+        join_event(ctx, e3.code.clone(), "Someone".into(), "5552345678".into(), RsvpStatus::Going, 1, 0)
+    })
+    .unwrap();
+    assert_eq!(person_count(&tc), 1);
+}
+
+#[test]
+fn changing_a_guest_phone_repoints_instead_of_editing_the_shared_number() {
+    let tc = TestContext::new().unwrap();
+    let e1 = setup(&tc, JoinMode::InviteOnly);
+    let e2 = setup(&tc, JoinMode::InviteOnly);
+    let g1 = invite(&tc, &e1, "Ann", "555-234-5678");
+    invite(&tc, &e2, "Ann", "555-234-5678");
+    call(&tc, host("owner", "owner@example.com"), |ctx| update_guest(ctx, g1, "Ann".into(), "555-234-9999".into())).unwrap();
+    assert_eq!(person_count(&tc), 2);
+    let phones = |code: String| {
+        managed_guests(&tc.view_context(host("owner", "owner@example.com")))
+            .into_iter()
+            .filter(|g| event_details(&tc.anonymous_view_context(), code.clone()).is_some_and(|e| e.id == g.event_id))
+            .map(|g| g.phone)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(phones(e1.code.clone()), vec!["+15552349999"]);
+    assert_eq!(phones(e2.code.clone()), vec!["+15552345678"]);
+}
+
+#[test]
+fn contacts_fill_from_invites_and_can_be_invited_in_bulk() {
+    let tc = TestContext::new().unwrap();
+    let owner = || host("owner", "owner@example.com");
+    let e1 = setup(&tc, JoinMode::InviteOnly);
+    invite(&tc, &e1, "Ann", "555-234-5678");
+    call(&tc, owner(), |ctx| add_contact(ctx, "Bob".into(), "555-234-5679".into())).unwrap();
+    assert!(call(&tc, owner(), |ctx| add_contact(ctx, "Bob again".into(), "5552345679".into())).is_err());
+    let contacts = my_contacts(&tc.view_context(owner()));
+    let mut names: Vec<_> = contacts.iter().map(|c| c.name.as_str()).collect();
+    names.sort();
+    assert_eq!(names, vec!["Ann", "Bob"]);
+
+    let e2 = setup(&tc, JoinMode::InviteOnly);
+    let ids: Vec<u64> = contacts.iter().map(|c| c.person_id).collect();
+    call(&tc, owner(), |ctx| invite_contacts(ctx, e2.id, ids.clone())).unwrap();
+    call(&tc, owner(), |ctx| invite_contacts(ctx, e2.id, ids.clone())).unwrap(); // already invited: skipped
+    assert_eq!(event_guests(&tc.anonymous_view_context(), e2.code.clone()).len(), 2);
+
+    // Other hosts can't invite people they don't have as contacts.
+    call(&tc, host("other", "other@example.com"), |ctx| {
+        create_event(ctx, "Theirs".into(), "".into(), "".into(), ctx.timestamp, None, "".into(), JoinMode::Open, true)
+    })
+    .unwrap();
+    let theirs = managed_events(&tc.view_context(host("other", "other@example.com"))).pop().unwrap();
+    assert!(call(&tc, host("other", "other@example.com"), |ctx| invite_contacts(ctx, theirs.id, ids.clone())).is_err());
+
+    // Renaming a contact renames the person; removing a contact leaves guest lists alone.
+    let bob = contacts.iter().find(|c| c.name == "Bob").unwrap().person_id;
+    call(&tc, owner(), |ctx| rename_contact(ctx, bob, "Robert".into())).unwrap();
+    assert!(event_guests(&tc.anonymous_view_context(), e2.code.clone()).iter().any(|g| g.name == "Robert"));
+    call(&tc, owner(), |ctx| remove_contact(ctx, bob)).unwrap();
+    assert_eq!(my_contacts(&tc.view_context(owner())).len(), 1);
+    assert_eq!(event_guests(&tc.anonymous_view_context(), e2.code.clone()).len(), 2);
+}
+
+#[test]
+fn a_claimed_phone_lets_an_account_act_as_that_guest() {
+    let tc = TestContext::new().unwrap();
+    let e1 = setup(&tc, JoinMode::InviteOnly);
+    let gid = invite(&tc, &e1, "Ann", "555-234-5678");
+    let ann = || host("ann", "ann@example.com");
+    assert!(call(&tc, ann(), |ctx| rsvp(ctx, gid, RsvpStatus::Going, 1, 0)).is_err());
+    call(&tc, ann(), |ctx| claim_phone(ctx, "5552345678".into())).unwrap();
+    assert_eq!(person_count(&tc), 1);
+    call(&tc, ann(), |ctx| rsvp(ctx, gid, RsvpStatus::Going, 1, 0)).unwrap();
+    assert_eq!(my_guest_entries(&tc.view_context(ann())).len(), 1);
+    assert_eq!(my_account(&tc.view_context(ann())).unwrap().phone, "+15552345678");
+}

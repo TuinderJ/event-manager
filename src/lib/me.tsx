@@ -3,7 +3,7 @@ import { useAuth } from 'react-oidc-context';
 import { useSpacetimeDB } from 'spacetimedb/react';
 import type { Identity } from 'spacetimedb';
 import type { DbConnection } from '../module_bindings';
-import type { Cohost, Event, Guest, PublicEvent, UserAccount } from '../module_bindings/types';
+import type { Cohost, ContactDetail, Event, GuestDetail, MyAccount, PublicEvent } from '../module_bindings/types';
 import { PHONE_KEY } from '../config';
 import { useConnection, useSubscription, useTableRows } from './live';
 
@@ -13,12 +13,13 @@ interface Me {
   identity?: Identity;
   /** Signed in with SpacetimeAuth. */
   isLoggedIn: boolean;
-  account?: UserAccount;
-  /** Guest entries this browser entered a phone number for. */
-  guestEntries: readonly Guest[];
+  account?: MyAccount;
+  /** Guest entries for the phone number(s) this browser entered or the account claimed. */
+  guestEntries: readonly GuestDetail[];
   guestEvents: readonly PublicEvent[];
   managedEvents: readonly Event[];
-  managedGuests: readonly Guest[];
+  managedGuests: readonly GuestDetail[];
+  contacts: readonly ContactDetail[];
   managedCohosts: readonly Cohost[];
   ready: boolean;
   /** The guest phone number remembered on this device (+1XXXXXXXXXX). */
@@ -37,6 +38,7 @@ const QUERIES = [
   'SELECT * FROM managed_events',
   'SELECT * FROM managed_guests',
   'SELECT * FROM managed_cohosts',
+  'SELECT * FROM my_contacts',
 ];
 
 export function MeProvider({ children }: { children: ReactNode }) {
@@ -50,6 +52,7 @@ export function MeProvider({ children }: { children: ReactNode }) {
   const managedEvents = useTableRows('managedEvents');
   const managedGuests = useTableRows('managedGuests');
   const managedCohosts = useTableRows('managedCohosts');
+  const contacts = useTableRows('myContacts');
   const [phone, setPhoneState] = useState<string | null>(() => localStorage.getItem(PHONE_KEY));
 
   const setPhone = useCallback((p: string | null) => {
@@ -81,6 +84,7 @@ export function MeProvider({ children }: { children: ReactNode }) {
     managedEvents,
     managedGuests,
     managedCohosts,
+    contacts,
     ready,
     phone,
     setPhone,

@@ -4,7 +4,9 @@ import { useMe } from '../lib/me';
 import { Link, navigate } from '../lib/router';
 import { useToast } from '../lib/toast';
 import { errMsg, formatPhone, formatPhoneInput, formatShortDate, isArchived, isPast, normalizePhone } from '../lib/format';
-import { PlusIcon } from '../components/Icons';
+import { PencilIcon, PlusIcon, XIcon } from '../components/Icons';
+import { Modal } from '../components/Modal';
+import type { ContactDetail } from '../module_bindings/types';
 
 interface ListedEvent {
   id: bigint;
@@ -145,8 +147,117 @@ function HostDashboard() {
           <EventList events={invited} empty="" />
         </section>
       )}
+      <ContactsCard />
       <AccountCard />
     </div>
+  );
+}
+
+function ContactsCard() {
+  const me = useMe();
+  const toast = useToast();
+  const [query, setQuery] = useState('');
+  const [editing, setEditing] = useState<ContactDetail | 'new' | null>(null);
+  const q = query.trim().toLowerCase();
+  const digits = q.replace(/\D/g, '');
+  const shown = [...me.contacts]
+    .filter(c => !q || c.name.toLowerCase().includes(q) || (digits.length > 0 && c.phone.includes(digits)))
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+
+  const remove = async (c: ContactDetail) => {
+    if (!confirm(`Remove ${c.name} from your contacts? They stay on any guest lists.`)) return;
+    try {
+      await me.conn!.reducers.removeContact({ personId: c.personId });
+    } catch (e) {
+      toast(errMsg(e));
+    }
+  };
+
+  return (
+    <section className="card">
+      <div className="card-head">
+        <h2 className="card-title">Contacts <span className="muted">({me.contacts.length})</span></h2>
+        <button type="button" className="btn btn-small" onClick={() => setEditing('new')}>
+          <PlusIcon width={16} height={16} /> Add
+        </button>
+      </div>
+      {me.contacts.length > 0 ? (
+        <>
+          {me.contacts.length > 6 && (
+            <input className="search-input" type="search" placeholder="Search contacts" value={query} onChange={e => setQuery(e.target.value)} aria-label="Search contacts" />
+          )}
+          <ul className="contact-list">
+            {shown.map(c => (
+              <li key={String(c.personId)}>
+                <span className="pick-main">
+                  <span className="pick-name">{c.name}</span>
+                  <span className="muted small">{formatPhone(c.phone)}</span>
+                </span>
+                <button type="button" className="icon-btn" aria-label={`Rename ${c.name}`} onClick={() => setEditing(c)}>
+                  <PencilIcon width={16} height={16} />
+                </button>
+                <button type="button" className="icon-btn" aria-label={`Remove ${c.name}`} onClick={() => remove(c)}>
+                  <XIcon width={16} height={16} />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      ) : (
+        <p className="muted small">People you invite are saved here, so you can add them to future events in a tap.</p>
+      )}
+      {editing && <ContactModal contact={editing === 'new' ? undefined : editing} onClose={() => setEditing(null)} />}
+    </section>
+  );
+}
+
+function ContactModal({ contact, onClose }: { contact?: ContactDetail; onClose: () => void }) {
+  const me = useMe();
+  const [name, setName] = useState(contact?.name ?? '');
+  const [phone, setPhone] = useState('');
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!name.trim()) return setErr('Enter a name');
+    const p = contact ? null : normalizePhone(phone);
+    if (!contact && !p) return setErr('Enter a valid 10-digit US phone number');
+    setBusy(true);
+    setErr('');
+    try {
+      if (contact) await me.conn!.reducers.renameContact({ personId: contact.personId, name });
+      else await me.conn!.reducers.addContact({ name, phone: p! });
+      onClose();
+    } catch (ex) {
+      setErr(errMsg(ex));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal title={contact ? 'Rename contact' : 'Add contact'} onClose={onClose}>
+      <form onSubmit={submit}>
+        <label className="field">
+          <span>Name</span>
+          <input value={name} onChange={e => setName(e.target.value)} maxLength={100} autoFocus />
+        </label>
+        {contact ? (
+          <p className="muted small">{formatPhone(contact.phone)} · The new name shows everywhere this person is invited.</p>
+        ) : (
+          <label className="field">
+            <span>Phone number</span>
+            <input inputMode="tel" placeholder="(555) 234-5678" value={phone} onChange={e => setPhone(formatPhoneInput(e.target.value))} />
+          </label>
+        )}
+        {err && <p className="notice notice-error">{err}</p>}
+        <div className="btn-row">
+          <button type="button" className="btn btn-ghost" onClick={onClose}>Cancel</button>
+          <button className="btn" disabled={busy}>Save</button>
+        </div>
+      </form>
+    </Modal>
   );
 }
 
